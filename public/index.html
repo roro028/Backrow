@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Back Row</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M7 5h18a4 4 0 0 1 4 4v18H3V9a4 4 0 0 1 4-4z' fill='%23b3264a'/></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-view="lobby">
+
+<main id="lobby">
+  <h1>Back Row</h1>
+  <div id="screen">
+    <video id="preview" autoplay playsinline muted></video>
+    <p id="previewNote">Your browser will ask to use your camera and mic.</p>
+  </div>
+  <form id="joinForm">
+    <input id="name" name="name" aria-label="Your name" placeholder="Your name" maxlength="30" autocomplete="nickname" required>
+    <button id="joinBtn" class="primary">Start a call</button>
+  </form>
+  <p id="lobbyNote" role="status"></p>
+  <div class="seats" aria-hidden="true"></div>
+</main>
+
+<main id="call" data-mode="grid" data-faces="m">
+  <div id="stage"><video id="movie" autoplay playsinline></video></div>
+  <p id="stageNote"></p>
+  <div id="people"></div>
+  <div id="empty">
+    <p>You're the first one here. Send this link to whoever you're watching with.</p>
+    <button id="copyBig" class="primary">Copy invite link</button>
+  </div>
+  <div id="toast" role="status"></div>
+  <nav id="bar" aria-label="Call controls">
+    <button id="mic" title="M"></button>
+    <button id="cam" title="V"></button>
+    <button id="share"></button>
+    <button id="pop" title="P"></button>
+    <button id="size"></button>
+    <button id="full" title="F"></button>
+    <button id="copy"></button>
+    <button id="leave"></button>
+  </nav>
+</main>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
