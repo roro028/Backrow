@@ -51,7 +51,7 @@ function redraw() {
       g.fillStyle = COLORS[p.c];
       g.strokeStyle = "rgb(0 0 0 / .6)"; g.lineWidth = 2;
       g.beginPath(); g.arc(x, y, 9, 0, 7); g.fill(); g.stroke();
-      g.font = "500 13px Poppins, sans-serif";
+      g.font = "500 13px Familjen, sans-serif";
       const t = p.name, tw = g.measureText(t).width, left = x + 20 + tw + 12 > box.w ? x - 20 - tw - 12 : x + 16;
       g.fillStyle = "rgb(8 20 15 / .85)"; g.beginPath(); g.roundRect(left, y - 12, tw + 14, 24, 12); g.fill();
       g.fillStyle = "#fff"; g.fillText(t, left + 7, y + 4.5);
@@ -128,8 +128,8 @@ export function setDrawing(on) {
   if (on) bar();
 }
 function bar() {
-  const t = (id, name, label) => h("button", { type: "button", class: "round" + (tool === id ? " sel" : ""), "aria-pressed": String(tool === id), "aria-label": label, title: label, onclick: () => { tool = id; bar(); } }, icon(name));
-  const act = (name, label, onclick) => h("button", { type: "button", class: "round", "aria-label": label, title: label, onclick }, icon(name));
+  const t = (id, name, label) => h("button", { type: "button", class: "sq" + (tool === id ? " sel" : ""), "aria-pressed": String(tool === id), "aria-label": label, title: label, onclick: () => { tool = id; bar(); } }, icon(name));
+  const act = (name, label, onclick) => h("button", { type: "button", class: "sq", "aria-label": label, title: label, onclick }, icon(name));
   $("inkbar").replaceChildren(t("pen", "pen", "Pen"), t("marker", "marker", "Highlighter"), t("point", "point", "Pointer"),
     h("span", { class: "swatches" }, COLORS.map((c, i) => h("button", { type: "button", class: "swatch" + (i === color ? " sel" : ""), style: `--c:${c}`, "aria-label": ["Red", "Yellow", "Green", "Blue", "Pink", "White"][i], "aria-pressed": String(i === color), onclick: () => { color = i; bar(); } }))),
     act("undo", "Undo", () => { const s = strokes.findLast((x) => x.by === "me"); if (!s) return; strokes = strokes.filter((x) => x !== s); hub.cast({ k: "undo", id: s.id }); redraw(); }),

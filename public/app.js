@@ -1,4 +1,5 @@
-import { icon, h, avatar } from "./ui.js";
+import { icon, h, avatar, raw } from "./ui.js";
+import { LIST as GAMES, art } from "./games.js";
 import * as calls from "./call.js";
 const $ = (id) => document.getElementById(id);
 const small = matchMedia("(max-width: 820px), (max-height: 480px)");
@@ -6,7 +7,7 @@ const small = matchMedia("(max-width: 820px), (max-height: 480px)");
 /* ---------- what we know ---------- */
 const S = {
   me: null, people: new Map(), friends: [], online: new Set(), chats: new Map(),
-  view: "home", chat: null, info: innerWidth > 1240, temporary: false,
+  view: "home", chat: null, info: innerWidth > 1180, temporary: false,
 };
 const threads = new Map();  // chat -> { list, more, loading }
 const drafts = new Map();   // chat -> text not sent yet
@@ -116,6 +117,7 @@ function receive(m) {
     return drawTyping();
   } else if (m.t === "call" && c) {
     c.inCall = m.inCall;
+    c.since = m.since;
     if (ringing === c.id && (!c.inCall.length || c.inCall.includes(S.me.id))) stopRing();
   } else if (m.t === "ring" && c && calls.current.chat !== c.id) startRing(c, m.from);
   draw();
@@ -264,7 +266,7 @@ function draw() {
     app.classList.toggle("noinfo", !S.info || S.view !== "chat" || !S.chat || showCall);
     $("call").hidden = !showCall;
     if (S.view === "chat") grow();
-    drawSide(); drawChats(); drawHome(); drawFriends(); drawHead(); drawMessages(); drawTyping(); drawInfo();
+    drawSide(); drawChats(); drawHome(); drawFriends(); drawGames(); if (S.view === "looks" && !$("looks").firstChild) looks(); drawHead(); drawMessages(); drawTyping(); drawInfo();
     markRead();
     const n = [...S.chats.values()].reduce((a, c) => a + c.unread, 0);
     document.title = (n ? `(${n}) ` : "") + "Back Row";
@@ -278,25 +280,26 @@ function fill(el, ...kids) {
 }
 const btn = (k, cls, name, label, onclick, extra = {}) =>
   h("button", { type: "button", class: cls, "data-k": k, onclick, ...extra }, name && icon(name), label && h("span", {}, label));
-const roundBtn = (k, name, label, onclick, cls = "") => h("button", { type: "button", class: "round " + cls, "data-k": k, "aria-label": label, title: label, onclick }, icon(name));
+const sqBtn = (k, name, label, onclick, cls = "") => h("button", { type: "button", class: "sq " + cls, "data-k": k, "aria-label": label, title: label, onclick }, icon(name));
 const badge = (n) => n > 0 && h("i", { class: "badge" }, n > 99 ? "99+" : String(n));
 
 function drawSide() {
   const asking = S.friends.filter((f) => f.state === "asking").length;
   const unread = [...S.chats.values()].reduce((a, c) => a + c.unread, 0);
   const item = (view, name, label, n) => {
-    const b = btn("nav" + view, "navitem", name, label, () => go(view));
+    const b = btn("nav" + view, "navitem", name, label, () => go(view), { title: label });
     if (S.view === view) b.setAttribute("aria-current", "page");
     if (n) b.append(badge(n));
     return b;
   };
-  fill($("nav"), item("home", "home", "Home"), item("friends", "friends", "Friends", asking), item("chat", "chat", "Messages", unread));
-  const c = S.chats.get(calls.current.chat);
-  fill($("callCard"), c && h("div", { class: "incall" },
-    h("button", { type: "button", class: "text", "data-k": "return", onclick: () => go("chat", c.id) }, h("small", {}, "In a call"), h("strong", {}, titleOf(c))),
-    h("div", {}, roundBtn("smic", calls.current.micOn ? "mic" : "micOff", calls.current.micOn ? "Mute" : "Unmute", calls.toggleMic),
-      roundBtn("shang", "hang", "Leave call", calls.leaveCall, "bad"))));
-  $("meCard").replaceChildren(avatar(S.me), h("span", {}, h("strong", {}, S.me.name), h("small", {}, "@" + S.me.username)), icon("gear"));
+  fill($("nav"), item("home", "home", "Home"), item("chat", "chat", "Chats", unread), item("friends", "friends", "Friends", asking), item("games", "game", "Games"));
+  const c = S.chats.get(calls.current.chat), here = c && S.view === "chat" && S.chat === c.id;
+  fill($("callCard"), c && !here && h("div", { class: "incall" },
+    h("button", { type: "button", class: "text", "data-k": "return", title: `Back to the call with ${titleOf(c)}`, onclick: () => go("chat", c.id) }, chatFace(c), h("span", {}, h("strong", {}, titleOf(c)), h("small", {}, "Back to the call"))),
+    sqBtn("smic", calls.current.micOn ? "mic" : "micOff", calls.current.micOn ? "Mute" : "Unmute", calls.toggleMic),
+    sqBtn("shang", "hang", "Leave call", calls.leaveCall, "red")));
+  $("meCard").replaceChildren(avatar(S.me));
+  S.view === "looks" ? $("looksBtn").setAttribute("aria-current", "page") : $("looksBtn").removeAttribute("aria-current");
 }
 
 const day = (id) => new Date(id / 1000).toDateString();
@@ -325,63 +328,87 @@ function preview(c) {
   const who = m.author === S.me.id ? "You: " : c.kind === "group" ? first(person(m.author)) + ": " : "";
   return who + (m.body || "Picture");
 }
+function when(id) {
+  const d = new Date(id / 1000), days = (Date.now() - d) / 864e5, name = dayName(id);
+  return name === "Today" ? clock(id) : name === "Yesterday" ? name : days < 6 ? d.toLocaleDateString([], { weekday: "short" }) : d.toLocaleDateString([], { day: "numeric", month: "short" });
+}
+const chatRow = (c, cls) => h("button", { type: "button", class: cls + (c.unread ? " new" : ""), "data-k": cls + c.id, "aria-current": S.chat === c.id && S.view === "chat" ? "true" : null, onclick: () => go("chat", c.id) },
+  chatFace(c), h("span", { class: "who" }, h("strong", {}, titleOf(c)), h("small", {}, preview(c))),
+  c.inCall.length ? h("i", { class: "live" }, "In call") : badge(c.unread) || h("time", {}, when(c.last?.id || c.created * 1000)));
 function drawChats() {
-  const q = $("find").value.trim().toLowerCase(), out = [];
-  let was = "";
-  for (const c of sortedChats()) {
-    if (q && !(titleOf(c) + " " + (other(c)?.username || "")).toLowerCase().includes(q)) continue;
-    const at = c.last?.id || c.created * 1000, label = ["Today", "Yesterday"].find((d) => d === dayName(at)) || "Earlier";
-    if (label !== was) out.push(h("p", { class: "day" }, h("span", {}, (was = label))));
-    out.push(h("button", { type: "button", class: "chatcard" + (c.unread ? " new" : ""), "data-k": "c" + c.id, "aria-current": S.chat === c.id && S.view === "chat" ? "true" : null, onclick: () => go("chat", c.id) },
-      chatFace(c),
-      h("span", { class: "who" }, h("strong", {}, titleOf(c)), h("small", {}, preview(c))),
-      h("span", { class: "when" }, h("time", {}, clock(at)), c.inCall.length ? h("i", { class: "live" }, "In call") : badge(c.unread))));
-  }
-  if (!out.length) out.push(h("p", { class: "none" }, q ? "No chats match that." : "Your chats will show up here."));
-  fill($("chats"), out);
+  const q = $("find").value.trim().toLowerCase();
+  const found = sortedChats().filter((c) => !q || (titleOf(c) + " " + (other(c)?.username || "")).toLowerCase().includes(q));
+  fill($("chats"), found.length ? found.map((c) => chatRow(c, "chatcard")) : h("p", { class: "none" }, q ? "No chats match that." : "Your chats will show up here."));
 }
 $("find").oninput = drawChats;
 
-function inviteCard() {
-  return h("div", { class: "card invite" },
-    h("div", {}, h("h3", {}, "Bring a friend"), h("p", {}, "Send your link. They pick a name and you're friends, with nothing to install.")),
-    btn("invite", "primary", "link", "Copy my link", copyInvite));
+/* ---------- home ---------- */
+const SCENES = ["dusk", "city", "aurora", "tide", "curtain"];
+const sceneFor = (id) => `/bg-${SCENES[[...id].reduce((n, x) => n + x.charCodeAt(0), 0) % SCENES.length]}.webp`;
+const names = (ids) => { const n = ids.map((i) => (i === S.me.id ? "you" : first(person(i)))); return n.length < 2 ? n.join("") : n.slice(0, -1).join(", ") + " and " + n.at(-1); };
+const status = (p) => {
+  const c = [...S.chats.values()].find((x) => x.inCall.includes(p.id));
+  return c ? "On a call" : S.online.has(p.id) ? "Online" : "Offline";
+};
+function hero() {
+  const live = sortedChats().find((c) => c.inCall.length && calls.current.chat !== c.id);
+  const friends = S.friends.filter((f) => f.state === "friend").map((f) => person(f.id)), on = friends.filter((p) => S.online.has(p.id));
+  const scene = (id, tag, title, people, text, button) => h("section", { class: "tile hero" }, h("img", { class: "scene", src: sceneFor(id), alt: "" }), tag && h("span", { class: "tag" }, tag),
+    h("div", { class: "herorow" }, h("div", {}, h("h1", {}, title), h("div", { class: "row" }, people.map((p) => avatar(p)), h("strong", {}, text))), button));
+  const mine = S.chats.get(calls.current.chat);
+  if (mine) return scene(mine.id, "You're on this call", titleOf(mine), mine.inCall.slice(0, 4).map((i) => person(i)), names(mine.inCall), btn("hback", "primary big", null, "Back to the call", () => go("chat", mine.id)));
+  if (live) {
+    const min = Math.max(1, Math.round((Date.now() - (live.since || Date.now())) / 60000));
+    return scene(live.id, `Live, ${min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`} in`, titleOf(live), live.inCall.slice(0, 4).map((i) => person(i)), names(live.inCall), btn("j" + live.id, "primary big", null, "Jump in", () => callChat(live.id, true)));
+  }
+  if (on.length) return scene(on[0].id, on.length > 1 ? `${on.length} friends online` : null, `${first(on[0])} is around`, on.slice(0, 4), on.length > 1 ? names(on.slice(0, 4).map((p) => p.id)) : "Watch something together?", btn("hv" + on[0].id, "primary big", "cam", `Call ${first(on[0])}`, () => callFriend(on[0].id, true)));
+  if (friends.length) return scene(S.me.id, null, "Nobody's here yet", friends.slice(0, 4), "They can join a call any time", btn("hm", "primary big", "chat", "Message someone", () => pickPeople()));
+  return scene(S.me.id, null, `Hi, ${first(S.me)}`, [], "Send your link to a friend and you're set.", btn("hinvite", "primary big", "link", "Copy my link", copyInvite));
 }
 function drawHome() {
   if (S.view !== "home") return;
-  const hour = new Date().getHours();
-  const live = sortedChats().filter((c) => c.inCall.length && calls.current.chat !== c.id);
-  const friends = S.friends.filter((f) => f.state === "friend").map((f) => person(f.id));
-  const on = friends.filter((p) => S.online.has(p.id)), off = friends.filter((p) => !S.online.has(p.id));
-  const card = (p) => h("div", { class: "card friend" },
-    h("button", { type: "button", class: "text", "data-k": "h" + p.id, onclick: () => openDm(p.id) }, avatar(p, S.online.has(p.id)), h("strong", {}, p.name), h("small", {}, p.about || "@" + p.username)),
-    h("div", { class: "row" }, roundBtn("hm" + p.id, "chat", `Message ${p.name}`, () => openDm(p.id)), roundBtn("hp" + p.id, "phone", `Voice call ${p.name}`, () => callFriend(p.id, false)), roundBtn("hv" + p.id, "cam", `Video call ${p.name}`, () => callFriend(p.id, true))));
+  const rank = (p) => (status(p) === "On a call" ? 2 : S.online.has(p.id) ? 1 : 0);
+  const friends = S.friends.filter((f) => f.state === "friend").map((f) => person(f.id)).sort((a, b) => rank(b) - rank(a)), chats = sortedChats().slice(0, 5);
   fill($("home"),
-    h("h2", {}, `${hour < 5 ? "Up late" : hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening"}, ${first(S.me)}`),
-    S.temporary && h("p", { class: "warn" }, "Accounts and messages aren't saved permanently yet. They'll be erased when the server restarts. Connect a database to keep them (the README shows how)."),
-    live.length && [h("h3", {}, "On a call now"), live.map((c) => h("div", { class: "card livecall" }, chatFace(c), h("span", { class: "who" }, h("strong", {}, titleOf(c)), h("small", {}, c.inCall.map((i) => first(person(i))).join(", "))), btn("j" + c.id, "primary", "cam", "Join", () => callChat(c.id, true))))],
-    !friends.length && inviteCard(),
-    on.length && [h("h3", {}, "Online"), h("div", { class: "cards" }, on.map(card))],
-    off.length && [h("h3", {}, on.length ? "Offline" : "Your friends"), h("div", { class: "cards" }, off.map(card))],
-    friends.length && inviteCard());
+    h("header", { class: "homehead" }, h("span", {}, "Back Row"), h("button", { type: "button", "aria-label": "Settings", "data-k": "me2", onclick: settings }, avatar(S.me))),
+    S.temporary && h("p", { class: "tile c1 warn" }, "Accounts and messages aren't saved permanently yet. They'll be erased when the server restarts. Connect a database to keep them (the README shows how)."),
+    h("div", { class: "bento" }, hero(),
+      h("section", { class: "tile hchats" }, h("h2", {}, "Chats"), chats.length ? chats.map((c) => chatRow(c, "chatrow")) : h("p", { class: "none" }, "Your chats will show up here.")),
+      h("section", { class: "tile c1 hgame" }, h("h2", {}, "Play something"), art("word"), btn("hgames", "primary", null, "See all games", () => go("games"))),
+      h("section", { class: "tile c2 hinvite" }, h("h2", {}, "Send your link. They pick a name, done."), h("p", {}, "Whoever opens it becomes your friend straight away."), btn("invite", "primary", "link", "Copy my link", copyInvite)),
+      h("section", { class: "tile c3 hfriends" }, h("h2", {}, "Friends"),
+        friends.length ? h("div", { class: "minis4" }, friends.slice(0, 4).map((p) => h("button", { type: "button", class: "text", "data-k": "h" + p.id, onclick: () => openDm(p.id) }, avatar(p), h("span", {}, h("strong", {}, first(p)), h("small", {}, status(p)))))) : h("p", {}, "Nobody yet. Yours will show up here."),
+        btn("hall", "primary", null, friends.length ? "See everyone" : "Find a friend", () => go("friends")))));
 }
 
+/* ---------- friends ---------- */
 function drawFriends() {
   if (S.view !== "friends") return;
-  const row = (f, ...buttons) => {
-    const p = person(f.id), on = S.online.has(p.id);
-    return h("div", { class: "card person" }, avatar(p, on), h("span", { class: "who" }, h("strong", {}, p.name), h("small", {}, "@" + p.username)), ...buttons);
-  };
   const by = (s) => S.friends.filter((f) => f.state === s).sort((a, b) => S.online.has(b.id) - S.online.has(a.id) || person(a.id).name.localeCompare(person(b.id).name));
   const asking = by("asking"), asked = by("asked"), friends = by("friend");
+  fill($("asking"), asking.map((f) => { const p = person(f.id); return h("section", { class: "tile c1" }, h("div", { class: "row" }, avatar(p), h("h2", {}, `${first(p)} wants to be friends`)), h("div", { class: "pair" },
+    btn("y" + f.id, "primary", null, "Accept", () => tryIt(() => ask("acceptFriend", { id: f.id }))), btn("n" + f.id, "ghost", null, "Not now", () => tryIt(() => ask("removeFriend", { id: f.id }))))); }));
   fill($("friendList"),
-    asking.length && [h("h3", {}, "Wants to be friends"), asking.map((f) => row(f,
-      btn("y" + f.id, "primary", "check", "Accept", () => tryIt(() => ask("acceptFriend", { id: f.id }))),
-      roundBtn("n" + f.id, "x", "Decline", () => tryIt(() => ask("removeFriend", { id: f.id })))))],
-    friends.length && [h("h3", {}, `All friends (${friends.length})`), friends.map((f) => row(f,
-      roundBtn("fm" + f.id, "chat", "Message", () => openDm(f.id)), roundBtn("fp" + f.id, "phone", "Voice call", () => callFriend(f.id, false)), roundBtn("fv" + f.id, "cam", "Video call", () => callFriend(f.id, true))))],
-    asked.length && [h("h3", {}, "Waiting for an answer"), asked.map((f) => row(f, btn("u" + f.id, "ghost", null, "Cancel", () => tryIt(() => ask("removeFriend", { id: f.id })))))],
-    inviteCard());
+    friends.length && h("div", { class: "people" }, friends.map((f) => { const p = person(f.id), on = S.online.has(p.id); return h("section", { class: "tile personcard" }, h("button", { type: "button", class: "portrait", "data-k": "f" + p.id, "aria-label": `Open chat with ${p.name}`, onclick: () => openDm(p.id) }, avatar(p)),
+      h("div", {}, h("strong", {}, p.name), h("small", { class: on ? "good" : "" }, status(p) === "Offline" ? p.about || "@" + p.username : status(p))),
+      h("div", { class: "trio" }, sqBtn("fm" + f.id, "chat", `Message ${p.name}`, () => openDm(f.id)), sqBtn("fp" + f.id, "phone", `Voice call ${p.name}`, () => callFriend(f.id, false)), sqBtn("fv" + f.id, "cam", `Video call ${p.name}`, () => callFriend(f.id, true)))); })),
+    asked.length && h("section", { class: "tile waiting" }, h("h2", {}, "Waiting for an answer"), asked.map((f) => h("div", { class: "row" }, avatar(person(f.id)), h("span", { class: "who" }, h("strong", {}, person(f.id).name), h("small", {}, "@" + person(f.id).username)), btn("u" + f.id, "ghost", null, "Cancel", () => tryIt(() => ask("removeFriend", { id: f.id })))))));
+}
+$("inviteBtn").append(icon("link"), h("span", {}, "Copy my link"));
+$("inviteBtn").onclick = copyInvite;
+
+/* ---------- games ---------- */
+function drawGames() {
+  if (S.view !== "games" || $("gamesPage").firstChild) return;
+  fill($("gamesPage"), h("div", { class: "lobby" }, GAMES.map((g) => h("button", { type: "button", class: "tile lob " + g.color, "data-k": "g" + g.id, onclick: () => playGame(g) }, art(g.id), h("strong", {}, g.name), h("span", {}, g.about)))));
+}
+// Games happen on a call, so pick who to play with if you're not on one.
+function playGame(g) {
+  if (calls.current.chat) { go("chat", calls.current.chat); return calls.play(g.id); }
+  const list = [...sortedChats().filter((c) => c.kind === "group" || isFriend(other(c).id)).map((c) => ({ face: chatFace(c), name: titleOf(c), on: c.kind === "dm" ? S.online.has(other(c).id) : c.members.some((m) => m !== S.me.id && S.online.has(m)), go: () => callChat(c.id, false) })),
+    ...S.friends.filter((f) => f.state === "friend" && ![...S.chats.values()].some((c) => c.kind === "dm" && other(c).id === f.id)).map((f) => ({ face: avatar(person(f.id), S.online.has(f.id)), name: person(f.id).name, on: S.online.has(f.id), go: () => callFriend(f.id, false) }))].sort((a, b) => b.on - a.on);
+  if (!list.length) return popup(g.name, h("p", {}, "Add a friend first, then you can play on a call."), h("div", { class: "row end" }, btn(null, "ghost closes", null, "Close", () => dlg.close()), btn(null, "primary", "link", "Copy my link", () => { dlg.close(); copyInvite(); })));
+  popup(`Play ${g.name} with`, h("p", {}, "This starts a voice call and opens the game."), h("div", { class: "picks scroll" }, list.map((x) => h("button", { type: "button", class: "pick", onclick: async () => { dlg.close(); await x.go(); if (calls.current.chat) calls.play(g.id); } }, x.face, h("span", {}, x.name), h("small", {}, x.on ? "Online" : "")))));
 }
 $("addForm").onsubmit = async (e) => {
   e.preventDefault();
@@ -399,15 +426,15 @@ function drawHead() {
   $("chat").classList.remove("blank");
   const p = other(c), inIt = calls.current.chat === c.id, can = !p || isFriend(p.id);
   fill($("chatHead"),
-    roundBtn("back", "back", "Back to messages", () => go("chat", null), "backbtn"),
+    sqBtn("back", "back", "Back to messages", () => go("chat", null), "backbtn"),
     h("button", { type: "button", class: "text title", "data-k": "title", onclick: toggleInfo }, chatFace(c),
-      h("span", { class: "who" }, h("strong", {}, titleOf(c)), h("small", {}, p ? (S.online.has(p.id) ? "Online" : "Offline") : `${c.members.length} people`))),
+      h("span", { class: "who" }, h("strong", {}, titleOf(c)), h("small", { class: p && S.online.has(p.id) ? "good" : "" }, p ? (S.online.has(p.id) ? "Online" : "Offline") : `${c.members.length} people`))),
     !inIt && c.inCall.length ? btn("join", "primary", "cam", "Join call", () => callChat(c.id, true)) : null,
-    !inIt && !c.inCall.length && can ? [roundBtn("pc", "phone", "Voice call", () => callChat(c.id, false)), roundBtn("vc", "cam", "Video call", () => callChat(c.id, true))] : null,
-    !inIt && roundBtn("inf", "info", "Details", toggleInfo));
+    !inIt && !c.inCall.length && can ? [sqBtn("pc", "phone", "Voice call", () => callChat(c.id, false)), btn("vc", "primary watch", "cam", "Watch together", () => callChat(c.id, true), { "aria-label": "Video call" })] : null,
+    !inIt && sqBtn("inf", "info", "Details", toggleInfo));
   $("composer").classList.toggle("locked", !can);
   $("text").disabled = !can;
-  $("text").placeholder = can ? "Write a message" : `You and ${first(p)} aren't friends any more`;
+  $("text").placeholder = can ? "Message" : `You and ${first(p)} aren't friends any more`;
 }
 const toggleInfo = () => { S.info = !S.info; draw(); };
 
@@ -438,9 +465,9 @@ function bubble(m, grouped) {
   return h("article", { class: "msg" + (mine ? " mine" : "") + (grouped ? " more" : "") },
     !mine && (grouped ? h("span", { class: "gap" }) : avatar(p)),
     h("div", { class: "body" },
-      !grouped && h("header", {}, h("strong", {}, mine ? "You" : p.name), h("time", {}, clock(m.id))),
+      !grouped && !mine && h("header", {}, h("strong", {}, p.name), h("time", {}, clock(m.id))),
       h("div", { class: "bubble", title: clock(m.id) }, m.file && picture(m.file), m.body && h("p", {}, withLinks(m.body)))),
-    mine && roundBtn("d" + m.id, "bin", "Delete message", async () => { if (await sure("Delete this message?", "It disappears for everyone in the chat.", "Delete")) tryIt(() => ask("unsay", { id: m.id })); }, "del"));
+    mine && sqBtn("d" + m.id, "bin", "Delete message", async () => { if (await sure("Delete this message?", "It disappears for everyone in the chat.", "Delete")) tryIt(() => ask("unsay", { id: m.id })); }, "del"));
 }
 function drawMessages() {
   if (S.view !== "chat" || !S.chat) return;
@@ -532,7 +559,7 @@ async function addPicture(file) {
     clearPicture();
     pic = { blob, url: URL.createObjectURL(blob) };
     $("attached").hidden = false;
-    $("attached").replaceChildren(h("img", { src: pic.url, alt: "Picture to send" }), roundBtn("rm", "x", "Remove picture", clearPicture));
+    $("attached").replaceChildren(h("img", { src: pic.url, alt: "Picture to send" }), sqBtn("rm", "x", "Remove picture", clearPicture));
     text.focus();
   });
 }
@@ -543,6 +570,7 @@ function clearPicture() {
   $("attached").replaceChildren();
 }
 $("attach").append(icon("clip"));
+for (const [cls, kid] of [["f1", "M"], ["scene2"], ["f2", art("word")], ["f3", "L"], ["f4", "Z"]]) $("mosaic").append(h("span", { class: cls }, kid || ""));
 $("sendBtn").append(icon("send"));
 $("attach").onclick = () => $("file").click();
 $("file").onchange = () => { addPicture($("file").files[0]); $("file").value = ""; };
@@ -557,22 +585,23 @@ function drawInfo() {
   const p = other(c);
   const pics = (threads.get(c.id)?.list || []).filter((m) => m.file).slice(-9).reverse();
   fill($("info"),
-    roundBtn("ix", "x", "Close details", toggleInfo, "closeinfo"),
-    h("div", { class: "hero" }, chatFace(c), h("strong", {}, titleOf(c)), h("small", {}, p ? "@" + p.username : `${c.members.length} people`), p?.about && h("p", {}, p.about)),
-    pics.length && [h("h3", {}, "Pictures"), h("div", { class: "pics" }, pics.map((m) => h("button", { type: "button", "data-k": "pic" + m.id, "aria-label": "Open picture", onclick: () => lightbox(m.file) }, h("img", { src: "/f/" + m.file, alt: "" }))))],
-    !p && [h("h3", {}, "People"), c.members.map((id) => h("div", { class: "mini" }, avatar(person(id), S.online.has(id)), h("span", {}, id === S.me.id ? "You" : person(id).name),
-      id !== S.me.id && !S.friends.some((f) => f.id === id) && roundBtn("ga" + id, "plus", `Add ${person(id).name} as a friend`, () => tryIt(async () => { await ask("addFriend", { username: person(id).username }); toast("Friend request sent"); }))))],
-    h("div", { class: "stack" },
-      !p && btn("gadd", "pill", "plus", "Add people", () => pickPeople(c)),
-      !p && btn("gleave", "pill bad", "x", "Leave group", async () => { if (await sure(`Leave ${c.name}?`, "You'll stop getting its messages. Someone in the group can add you back.", "Leave")) tryIt(() => ask("leaveGroup", { chat: c.id })); }),
-      p && isFriend(p.id) && btn("unf", "pill bad", "x", "Remove friend", async () => { if (await sure(`Remove ${p.name}?`, "You won't be able to message or call each other. Your old messages stay.", "Remove")) tryIt(() => ask("removeFriend", { id: p.id })); }),
-      p && !S.friends.some((f) => f.id === p.id) && btn("ref", "pill", "plus", "Add as friend", () => tryIt(async () => { await ask("addFriend", { username: p.username }); toast("Friend request sent"); }))));
+    h("section", { class: "tile about" }, sqBtn("ix", "x", "Close details", toggleInfo, "closeinfo"),
+      p ? h("div", { class: "portrait" }, avatar(p)) : h("div", { class: "crowd" }, c.members.filter((m) => m !== S.me.id).slice(0, 4).map((m) => avatar(person(m)))),
+      h("div", {}, h("strong", {}, titleOf(c)), h("small", {}, p ? "@" + p.username + (p.about ? ", " + p.about : "") : `${c.members.length} people`))),
+    pics.length && h("section", { class: "tile" }, h("h2", {}, "Pictures"), h("div", { class: "pics" }, pics.map((m) => h("button", { type: "button", "data-k": "pic" + m.id, "aria-label": "Open picture", onclick: () => lightbox(m.file) }, h("img", { src: "/f/" + m.file, alt: "" }))))),
+    !p && h("section", { class: "tile" }, h("h2", {}, "People"), c.members.map((id) => h("div", { class: "mini" }, avatar(person(id), S.online.has(id)), h("span", {}, id === S.me.id ? "You" : person(id).name),
+      id !== S.me.id && !S.friends.some((f) => f.id === id) && sqBtn("ga" + id, "plus", `Add ${person(id).name} as a friend`, () => tryIt(async () => { await ask("addFriend", { username: person(id).username }); toast("Friend request sent"); }))))),
+    h("section", { class: "tile stack" },
+      !p && btn("gadd", "ghost", "plus", "Add people", () => pickPeople(c)),
+      !p && btn("gleave", "ghost bad", null, "Leave group", async () => { if (await sure(`Leave ${c.name}?`, "You'll stop getting its messages. Someone in the group can add you back.", "Leave")) tryIt(() => ask("leaveGroup", { chat: c.id })); }),
+      p && isFriend(p.id) && btn("unf", "ghost bad", null, "Remove friend", async () => { if (await sure(`Remove ${p.name}?`, "You won't be able to message or call each other. Your old messages stay.", "Remove")) tryIt(() => ask("removeFriend", { id: p.id })); }),
+      p && !S.friends.some((f) => f.id === p.id) && btn("ref", "ghost", "plus", "Add as friend", () => tryIt(async () => { await ask("addFriend", { username: p.username }); toast("Friend request sent"); }))));
 }
 
 /* ---------- pop-ups ---------- */
 const dlg = $("dialog");
 function popup(title, ...kids) {
-  dlg.className = "float";
+  dlg.className = "tile";
   dlg.replaceChildren(h("h2", {}, title), ...kids.flat(9).filter(Boolean), );
   if (!dlg.querySelector(".closes")) dlg.append(h("div", { class: "row end" }, btn(null, "ghost closes", null, "Close", () => dlg.close())));
   if (!dlg.open) dlg.showModal();
@@ -587,7 +616,7 @@ function sure(title, detail, yes) {
 }
 function lightbox(file) {
   dlg.className = "light";
-  dlg.replaceChildren(h("img", { src: "/f/" + file, alt: "Picture" }), roundBtn(null, "x", "Close", () => dlg.close()));
+  dlg.replaceChildren(h("img", { src: "/f/" + file, alt: "Picture" }), sqBtn(null, "x", "Close", () => dlg.close()));
   dlg.showModal();
 }
 function pickPeople(group) {
@@ -611,9 +640,8 @@ function pickPeople(group) {
   popup(group ? "Add people" : "New chat", h("p", {}, group ? "Pick friends to add." : "Pick one friend to chat, or several for a group."), h("div", { class: "picks scroll" }, ticks), nameRow,
     h("div", { class: "row end" }, btn(null, "ghost closes", null, "Cancel", () => dlg.close()), go1));
 }
-$("newChat").append(icon("plus"), h("span", {}, "New chat"));
+$("newChat").append(icon("plus"));
 $("newChat2").append(icon("plus"));
-document.querySelector(".search span").append(icon("search"));
 $("newChat").onclick = $("newChat2").onclick = () => pickPeople();
 
 function saveCode() {
@@ -627,7 +655,7 @@ function settings() {
   const face = h("span", {}, avatar(S.me)), name = h("input", { maxlength: "30", value: S.me.name, required: true }), about = h("input", { maxlength: "160", value: S.me.about, placeholder: "What are you watching?" });
   const file = h("input", { type: "file", accept: "image/*", hidden: true, onchange: () => tryIt(async () => {
     if (!file.files[0]) return;
-    pictureId = await upload(await shrink(file.files[0], 256, true));
+    pictureId = await upload(await shrink(file.files[0], 512, true));
     face.replaceChildren(avatar({ ...S.me, avatar: pictureId }));
   }) });
   const code = h("p", { class: "code", hidden: true }, key);
@@ -640,7 +668,7 @@ function settings() {
   popup("Settings",
     h("div", { class: "row face" }, face, btn(null, "ghost", null, "Change picture", () => file.click()), file),
     h("label", { class: "field" }, "Name", name), h("label", { class: "field" }, "About you", about),
-    h("h3", {}, "Look"), h("div", { class: "row" }, btn(null, "ghost", "paint", "Theme and background", looks)),
+    h("h3", {}, "Look"), h("div", { class: "row" }, btn(null, "ghost", "paint", "Themes", () => { dlg.close(); go("looks"); })),
     h("h3", {}, "Use another device"), h("p", {}, "Open Back Row there, choose \"I already have an account\" and enter your sign-in code. Anyone with the code can use your account."),
     code, h("div", { class: "row" }, btn(null, "ghost", null, "Show code", () => (code.hidden = !code.hidden)), btn(null, "ghost", null, "Copy code", () => copy(key, "Code copied"))),
     h("h3", {}, "This browser"), h("div", { class: "row" }, note, btn(null, "ghost bad", null, "Sign out", async () => {
@@ -658,41 +686,36 @@ function settings() {
 }
 $("meCard").onclick = settings;
 
-/* ---------- appearance ---------- */
+/* ---------- themes ---------- */
 function looks() {
-  const T = window.Theme, file = h("input", { type: "file", accept: "image/*", hidden: true });
-  const paint = () => {
-    const now = T.now(), set = (x) => { T.change(x); paint(); };
-    const on = (x) => (x ? " sel" : ""), at = dlg.scrollTop;
-    popup("Theme",
-      h("h3", {}, "Ready-made themes"),
-      h("div", { class: "thumbs" }, T.PRESETS.map((p) => { const same = p.bg === now.bg && p.mode === now.mode && p.accent === now.accent; return h("button", { type: "button", class: "thumb" + on(same), "aria-pressed": String(same), onclick: () => set({ mode: p.mode, bg: p.bg, accent: p.accent }) }, h("i", { style: `background-image:url(/bg-${p.bg}-s.webp);--c:${p.accent}` }, h("b", { style: `background:${p.mode === "light" ? "rgb(255 255 255 / .8)" : "rgb(8 16 13 / .72)"}` })), p.name); })),
-      h("h3", {}, "Light or dark"),
-      h("div", { class: "seg", role: "group", "aria-label": "Light or dark" }, [["dark", "Dark"], ["light", "Light"], ["auto", "Match device"]].map(([id, name]) => h("button", { type: "button", class: on(now.mode === id).trim(), "aria-pressed": String(now.mode === id), onclick: () => set({ mode: id }) }, name))),
-      h("h3", {}, "Background"),
-      h("div", { class: "thumbs" }, Object.entries(T.NAMES).map(([id, name]) => h("button", { type: "button", class: "thumb" + on(now.bg === id), "aria-pressed": String(now.bg === id), onclick: () => set({ bg: id }) }, h("i", { style: `background-image:url(/bg-${id}-s.webp)` }), name)),
-        h("button", { type: "button", class: "thumb" + on(now.bg === "photo"), "aria-pressed": String(now.bg === "photo"), onclick: () => (T.hasPhoto() && now.bg !== "photo" ? set({ bg: "photo" }) : file.click()) }, h("i", {}, icon("clip")), T.hasPhoto() ? (now.bg === "photo" ? "Change photo" : "Your photo") : "Add a photo")),
-      h("h3", {}, "Accent colour"),
-      h("div", { class: "accents" }, T.ACCENTS.map((c) => h("button", { type: "button", class: "swatch" + on(c === now.accent), style: `--c:${c}`, "aria-label": "Accent " + c, "aria-pressed": String(c === now.accent), onclick: () => set({ accent: c }) })), h("input", { type: "color", value: now.accent, "aria-label": "Pick any colour", onchange: (e) => set({ accent: e.target.value }) })),
-      h("h3", {}, "Glass"),
-      h("label", { class: "vol" }, h("small", {}, "Clear"), h("input", { type: "range", min: "0", max: "95", value: String(Math.round((now.solid || 0) * 100)), "aria-label": "How solid the glass is", onchange: (e) => T.change({ solid: e.target.value / 100 }) }), h("small", {}, "Solid")),
-      h("p", { class: "fine" }, "Saved on this device only."), file,
-      h("div", { class: "row end" }, btn(null, "primary closes", null, "Done", () => dlg.close())));
-    dlg.className = "float looks";
-    dlg.scrollTop = at;
-  };
-  file.onchange = () => tryIt(async () => {
+  const T = window.Theme, page = $("looks"), now = T.now(), light = T.isLight();
+  const set = (x) => { const at = page.scrollTop; T.change(x); looks(); page.scrollTop = at; };
+  const file = h("input", { type: "file", accept: "image/*", hidden: true, onchange: () => tryIt(async () => {
     if (!file.files[0]) return;
     const blob = await shrink(file.files[0], 1920);
     const url = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(blob); });
     if (!T.photo(url)) throw new Error("That photo is too big to save in this browser. Try another one.");
-    file.value = "";
-    paint();
-  });
-  paint();
+    looks();
+  }) });
+  const behind = (id, label, inner, style, pick) => h("button", { type: "button", class: "behind" + (now.behind === id ? " sel" : ""), "data-k": "b" + id, "aria-label": label, title: label, "aria-pressed": String(now.behind === id), style, onclick: pick || (() => set({ behind: id })) }, inner || "");
+  const board = ([id, t]) => {
+    const [g, tile] = t[t.mode], [y, b, p, m] = t.colors, on = now.theme === id && !now.colors;
+    return h("button", { type: "button", class: "board2" + (on ? " sel" : ""), "data-k": "t" + id, "aria-pressed": String(on), onclick: () => set({ theme: id, mode: now.mode === "auto" ? "auto" : t.mode, colors: null }) },
+      h("span", { style: `background:${g}` }, [m, tile, y, b, p].map((c) => h("i", { style: `background:${c}` }))), h("strong", {}, t.name));
+  };
+  const spots = ["Yellow", "Blue", "Pink", "Mint"];
+  fill(page, h("div", { class: "lookgrid" },
+    h("section", { class: "tile" }, h("h1", {}, "Make it yours"), h("div", { class: "boards" }, Object.entries(T.THEMES).map(board))),
+    h("div", { class: "lookside" },
+      h("section", { class: "tile" }, h("h2", {}, "Light or dark"), h("div", { class: "seg", role: "group", "aria-label": "Light or dark" }, [["dark", "Dark"], ["light", "Light"], ["auto", "Auto"]].map(([id, name]) => h("button", { type: "button", class: now.mode === id ? "sel" : "", "data-k": "m" + id, "aria-pressed": String(now.mode === id), onclick: () => set({ mode: id }) }, name)))),
+      h("section", { class: "tile" }, h("h2", {}, "Behind the tiles"), h("div", { class: "behinds" }, behind("plain", "Plain colour", null, `background:${T.THEMES[now.theme][light ? "light" : "dark"][0]}`),
+        Object.entries(T.SCENES).map(([id, name]) => behind(id, name, null, `background-image:url(/bg-${id}-s.webp)`)),
+        behind("photo", T.hasPhoto() && now.behind !== "photo" ? "Your photo" : "Choose your own photo", icon("plus"), "", () => (T.hasPhoto() && now.behind !== "photo" ? set({ behind: "photo" }) : file.click()))), file),
+      h("section", { class: "tile" }, h("h2", {}, "Tile colours"), h("p", {}, "Tap one to change it. Saved on this device only."), h("div", { class: "spots" }, T.colors().map((c, i) => h("input", { type: "color", value: c.toLowerCase(), "data-k": "s" + i, "aria-label": `${spots[i]} tile colour`, onchange: (e) => set({ colors: T.colors().map((x, j) => (j === i ? e.target.value : x)) }) }))),
+        now.colors && btn("sreset", "ghost", null, "Use the theme's colours", () => set({ colors: null }))))));
 }
 $("looksBtn").append(icon("paint"));
-$("looksBtn").onclick = looks;
+$("looksBtn").onclick = () => go("looks");
 
 let toastTimer;
 function toast(t, ms = 4000) {
@@ -716,8 +739,9 @@ function startRing(c, from) {
   stopRing();
   ringing = c.id;
   const p = person(from);
-  $("ring").replaceChildren(avatar(p), h("span", { class: "who" }, h("strong", {}, p.name), h("small", {}, c.kind === "group" ? `is calling ${c.name}` : "is calling you")),
-    h("div", { class: "row" }, btn(null, "primary", "cam", "Answer", () => callChat(c.id, true)), btn(null, "ghost", "phone", "Voice only", () => callChat(c.id, false)), roundBtn(null, "x", "Decline", stopRing, "bad")));
+  $("ring").replaceChildren(h("div", { class: "portrait" }, avatar(p), h("span", {}, h("strong", {}, first(p)), h("small", {}, c.kind === "group" ? `is calling ${c.name}` : "is calling you"))),
+    h("div", { class: "pair" }, btn(null, "ghost", "phone", "Voice only", () => callChat(c.id, false)), btn(null, "danger", "hang", "Decline", stopRing)),
+    btn(null, "primary big", "cam", "Answer", () => callChat(c.id, true)));
   $("ring").hidden = false;
   notify(p.name, "is calling you", c.id);
   try {
@@ -743,7 +767,7 @@ function stopRing() {
 }
 
 calls.setHub({
-  send, ask, person, sure, say: toast, changed: draw, side: () => S.me && drawSide(),
+  send, ask, person, sure, popup, closePopup: () => dlg.close(), say: toast, changed: draw, side: () => S.me && drawSide(),
   label: (chat) => { const c = S.chats.get(chat); return c?.kind === "dm" ? (S.online.has(other(c).id) ? `Ringing ${first(other(c))}` : `${first(other(c))} is offline. They can join when they open Back Row.`) : "Waiting for others to join"; },
 });
 connect();

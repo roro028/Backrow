@@ -76,6 +76,7 @@ export function leaveCall() {
   movie.srcObject = null;
   ink.wipe();
   me.host = null;
+  waitingGame = null;
   closeGame();
   openDock(null);
   $("emojis").hidden = true;
@@ -114,6 +115,7 @@ export function onRoom(msg) {
       else toast(`${nameOf(msg.game.by)} started a game. Press Games to play.`, 7000);
     }
   } else if (msg.kind === "signal") return onSignal(msg.from, msg.data);
+  if (msg.kind === "joined" || msg.kind === "welcome") startWaiting();
   render();
 }
 
@@ -231,7 +233,19 @@ function dropPeer(id) {
 
 /* ---------- screen sharing ---------- */
 let picking = false;
-async function startSharing() {
+const ownSoundOut = !!navigator.mediaDevices?.getSupportedConstraints?.().restrictOwnAudio;
+const mac = /mac/i.test(navigator.platform), fullKeys = mac ? "Control, Command and F" : "F11";
+// While one tab is being shared, Chrome keeps that tab's full screen inside the
+// window and shows a "Sharing this tab" bar. Neither can be turned off from
+// here. Sharing the window has neither problem, so that comes first.
+function askWhat() {
+  const way = (kind, cls, title, text) => h("button", { type: "button", class: "way " + cls, "data-share": kind, onclick: () => { hub.closePopup(); startSharing(kind); } }, h("strong", {}, title), h("span", {}, text));
+  hub.popup("What are you sharing?",
+    way("window", "c4", "A movie or show", "Pick the window it's playing in and turn on the sound. Full screen works normally."),
+    way("browser", "", "Just one tab", `Only that tab's sound is shared. For full screen, press the player's button, then ${fullKeys}.`),
+    way("monitor", "", "My whole screen", "Friends see everything on it, including the floating faces."));
+}
+async function startSharing(kind) {
   if (picking) return;
   picking = true;
   let stream;
@@ -239,12 +253,17 @@ async function startSharing() {
     // Pop the faces out first, using this same click, so they're already on
     // top when you land in the movie. Finish that before asking for the screen:
     // doing both at once can make the browser cancel the picker.
-    await popOut("share");
+    // Safari can't float a window of faces, and trying would use up the tap it
+    // needs before it lets a page share the screen.
+    if ("documentPictureInPicture" in window) await popOut("share");
     stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 30, max: 60 } },
+      video: { width: { max: 1920 }, height: { max: phone.matches ? 1920 : 1080 }, frameRate: { ideal: 30, max: 60 }, ...(kind && { displaySurface: kind }) },
       // Voice processing ruins music and film sound, so it's all off here.
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, restrictOwnAudio: true },
-      systemAudio: "include",
+      // Computer sound would send friends their own voices back, so only offer
+      // it where the browser can leave this call's sound out.
+      systemAudio: ownSoundOut ? "include" : "exclude",
+      windowAudio: ownSoundOut ? "system" : "exclude",
       selfBrowserSurface: "exclude",
       surfaceSwitching: "include",
     });
@@ -264,7 +283,7 @@ async function startSharing() {
   peers.forEach((p) => p.linked && sendScreen(p));
   render();
   if (!stream.getAudioTracks().length)
-    toast("Sharing without sound. To include it, share the tab and turn on the tab audio switch.", 8000);
+    toast(phone.matches ? "Sharing your screen. Phones can't send the sound with it." : me.surface !== "browser" && !ownSoundOut ? "Sharing without sound. Update your browser to share a window with sound, or share just the tab." : "Sharing without sound. To include it, share again and turn on the sound switch in the browser's box.", 8000);
 }
 
 function sendScreen(peer) {
@@ -376,8 +395,8 @@ export function render() {
   movie.volume = volume("movie");
 
   call.dataset.mode = showing ? "watch" : peers.size === 1 ? "duo" : "grid";
-  people.style.setProperty("--cols", Math.ceil(Math.sqrt(list.length)));
-  if (!showing) people.style.left = people.style.top = people.style.right = people.style.bottom = "";
+  people.style.setProperty("--cols", phone.matches && list.length < 3 ? 1 : Math.ceil(Math.sqrt(list.length)));
+  if (!isFull() || !showing) people.style.left = people.style.top = people.style.right = people.style.bottom = "";
   $("empty").hidden = peers.size > 0 || !!showing;
   $("empty").textContent = hub.label(me.chat);
   $("stageNote").textContent = "You're sharing your whole screen";
@@ -392,7 +411,7 @@ export function render() {
   button("crew", "friends", "People", dock === "people" ? "on" : "");
   button("pop", "pop", pip ? "Close pop-out" : "Pop out", pip ? "on" : "");
   button("size", "size", "Face size");
-  button("full", "full", isFull() ? "Exit full screen" : "Full screen");
+  button("full", "full", isFull() ? "Exit" : "Full screen");
   button("talk", "chat", "Chat", (isFull() ? call.classList.contains("quick") : !$("app").classList.contains("nochat")) ? "on" : "");
   button("leave", "hang", "Leave");
   call.classList.toggle("docked", !!dock);
@@ -439,6 +458,22 @@ function onCast({ from, user, data }) {
 }
 ink.setInkHub({ cast, changed: () => render() });
 
+/* ---------- starting a game from outside the call ---------- */
+let waitingGame = null;
+export function play(id) {
+  openDock("games");
+  render();
+  waitingGame = id;
+  startWaiting();
+  if (waitingGame) toast("The game starts when someone joins", 6000);
+}
+function startWaiting() {
+  if (!waitingGame || (!peers.size && ["sketch", "four"].includes(waitingGame))) return;
+  const game = waitingGame;
+  waitingGame = null;
+  hub.ask("game", { pid: me.pid, do: "start", game }).catch((e) => toast(e.message));
+}
+
 /* ---------- volume ---------- */
 let volumes = {};
 try { volumes = JSON.parse(localStorage.getItem("volumes")) || {}; } catch {}
@@ -461,6 +496,7 @@ function openDock(what) {
   dock = what;
   crewSig = "";
   $("dock").hidden = !what;
+  $("dock").className = "scroll tile";
   $("dock").replaceChildren();
   if (what === "games") gamePanel($("dock"), { ask: (body) => hub.ask("game", { ...body, pid: me.pid }), me: () => hub.person().id, person: hub.person, close: () => { openDock(null); render(); }, alone: () => !peers.size, toast });
 }
@@ -475,10 +511,10 @@ function crewPanel() {
   const sig = JSON.stringify([hosting, me.host, me.micOn, from?.user, users.map((p) => [p.user, p.name, p.meta.micOn, !!p.meta.screenId])]);
   if (sig === crewSig) return;   // don't rebuild under someone's finger
   crewSig = sig;
-  const row = (id, name, micOn, ...rest) => h("div", { class: "card crew" }, h("div", { class: "row" }, avatar(hub.person(id)), h("span", { class: "who" }, h("strong", {}, name), h("small", {}, [me.host === id && "Host", !micOn && "Muted"].filter(Boolean).join(", ") || "In the call"))), ...rest);
+  const row = (id, name, micOn, ...rest) => h("div", { class: "crew" }, h("div", { class: "row" }, avatar(hub.person(id)), h("span", { class: "who" }, h("strong", {}, name), h("small", {}, [me.host === id && "Host", !micOn && "Muted"].filter(Boolean).join(", ") || "In the call"))), ...rest);
   const small = (name, label, onclick, cls = "") => h("button", { type: "button", class: "ghost " + cls, onclick }, icon(name), h("span", {}, label));
   $("dock").replaceChildren(
-    h("header", { class: "dockhead" }, h("h2", {}, "People"), h("button", { type: "button", class: "round", "aria-label": "Close", onclick: () => { openDock(null); render(); } }, icon("x"))),
+    h("header", { class: "dockhead" }, h("h2", {}, "People"), h("button", { type: "button", class: "sq", "aria-label": "Close", onclick: () => { openDock(null); render(); } }, icon("x"))),
     ...(from ? [h("h3", {}, "Movie sound"), slider("movie", "Movie volume", "film")] : []),
     h("h3", {}, "In this call"),
     row(mine, "You", me.micOn),
@@ -535,20 +571,20 @@ function sharingEnded() {
 
 const PIP_CSS = `<style>
   *{box-sizing:border-box} html,body{height:100%;margin:0}
-  body{background:#0c1a15;color:#eef5ef;font:600 13px system-ui,sans-serif;display:flex;flex-direction:column}
-  #v{flex:1;min-height:0;display:flex;flex-direction:column;gap:2px}
-  .f{position:relative;flex:1;min-height:0;display:grid;place-items:center;background:#1c3a2d;overflow:hidden}
+  body{background:#000;color:#eef5ef;font:600 13px system-ui,sans-serif;display:flex;flex-direction:column}
+  #v{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px;padding:6px 6px 0}
+  .f{border-radius:18px;position:relative;flex:1;min-height:0;display:grid;place-items:center;background:#1e1e21;overflow:hidden}
   .f video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
   .f.movie{flex:2;background:#000}.f.movie video{object-fit:contain}
-  .f b{font-size:44px}.f span{position:absolute;left:6px;bottom:6px;padding:1px 7px;border-radius:5px;background:rgb(8 20 15/.78)}
+  .f b{font-size:44px}.f span{position:absolute;left:6px;bottom:6px;padding:1px 7px;border-radius:5px;background:#000}
   #c{display:flex;gap:6px;padding:6px} #e{display:flex;padding:4px 6px 0} #e button{background:none;font-size:19px;padding:3px}
   #floats{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:3}
-  .floaty{position:absolute;bottom:80px;display:grid;justify-items:center;animation:up 3.5s ease-out forwards} .floaty i{font-style:normal;font-size:34px} .floaty small{background:rgb(8 20 15/.78);padding:0 7px;border-radius:8px}
+  .floaty{position:absolute;bottom:80px;display:grid;justify-items:center;animation:up 3.5s ease-out forwards} .floaty i{font-style:normal;font-size:34px} .floaty small{background:#000;padding:0 7px;border-radius:8px}
   @keyframes up{0%{transform:translate(0,20px) scale(.5);opacity:0}12%{transform:translate(0,0) scale(1.1);opacity:1}75%{opacity:1}100%{transform:translate(var(--sway),-62vh);opacity:0}}
   @media (prefers-reduced-motion:reduce){.floaty{animation:none}}
-  button{flex:1;font:inherit;padding:8px 4px;border:0;border-radius:8px;background:#21382f;color:inherit;cursor:pointer}
-  button.off{background:#eef5ef;color:#0c1a15}
-  button:focus-visible{outline:2px solid #84dfa0}
+  button{flex:1;font:inherit;padding:8px 4px;border:0;border-radius:12px;background:#333338;color:inherit;cursor:pointer}
+  button.off{background:#eef5ef;color:#000}
+  button:focus-visible{outline:2px solid #8be8c4}
 </style>`;
 
 function renderPip() {
@@ -654,7 +690,7 @@ quick.onsubmit = async (e) => {
 quick.onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); openQuick(false); render(); } };
 $("mic").onclick = toggleMic;
 $("cam").onclick = toggleCam;
-$("share").onclick = () => (me.screen ? stopSharing() : startSharing());
+$("share").onclick = () => (me.screen ? stopSharing() : phone.matches ? startSharing() : askWhat());
 $("share").hidden = !navigator.mediaDevices?.getDisplayMedia;
 $("pop").onclick = () => (pip ? closePip() : popOut("manual"));
 $("pop").hidden = !("documentPictureInPicture" in window || document.pictureInPictureEnabled);
@@ -703,7 +739,7 @@ function place(x, y) {
 }
 const keepInside = () => { if (people.style.left) place(people.offsetLeft, people.offsetTop); };
 people.addEventListener("pointerdown", (e) => {
-  if (call.dataset.mode !== "watch") return;
+  if (call.dataset.mode !== "watch" || !isFull()) return;
   grab = { x: e.clientX - people.offsetLeft, y: e.clientY - people.offsetTop };
   people.setPointerCapture(e.pointerId);
   people.classList.add("dragging");

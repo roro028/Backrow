@@ -37,6 +37,11 @@ Open http://localhost:3000. Data is kept in `backrow.db` in this folder.
 
 - **React:** tap the smiley, or press 1 to 0 on the keyboard. The pop-out
   window has reactions too.
+- **Sharing a movie:** press Share screen and choose "A movie or show", then pick
+  the browser window it plays in and turn on the sound. Chrome keeps a shared
+  *tab* from going properly full screen; a shared window has no such limit. If
+  you do share just the tab, press the player's full screen button and then F11
+  (Control, Command and F on a Mac).
 - **Draw:** appears while someone shares a tab or window. Everyone watching in
   Back Row sees the drawings; they are not drawn on the real screen.
 - **Games:** one game at a time per call. Add your own questions and puzzles
@@ -49,9 +54,9 @@ Open http://localhost:3000. Data is kept in `backrow.db` in this folder.
 
 ## Themes
 
-The palette button (or Settings, on a phone) has ready-made themes, light and
-dark, backgrounds, your own photo and accent colours. Each person picks their
-own, and it is saved in their browser.
+The palette button (or Settings, on a phone) has nine themes, light, dark or
+automatic, pictures to put behind the tiles (or your own photo), and the four
+tile colours. Each person picks their own, and it is saved in their browser.
 
 ## How signing in works
 

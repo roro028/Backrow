@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="theme-color" content="#06120d">
+<meta name="theme-color" content="#000000">
 <title>Back Row</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%23143325'/><path d='M8 22v-7a3 3 0 0 1 6 0v2h4v-2a3 3 0 0 1 6 0v7z' fill='%2384dfa0'/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%232F5BFF'/><path d='M8 22v-7a3 3 0 0 1 6 0v2h4v-2a3 3 0 0 1 6 0v7z' fill='%23FFD43A'/></svg>">
 <link rel="stylesheet" href="style.css">
 <script src="theme.js"></script>
 </head>
@@ -13,14 +13,15 @@
 <div id="sky" aria-hidden="true"></div>
 
 <main id="welcome" hidden>
-  <div class="glass card">
+  <div id="mosaic" aria-hidden="true"></div>
+  <div class="join">
     <h1>Back Row</h1>
     <p id="welcomeText">Chat, call and watch things with your friends. No email, no phone number.</p>
     <form id="signUp">
       <label>Your name<input id="newName" maxlength="30" autocomplete="nickname" required></label>
       <label>Username<input id="newUser" maxlength="20" autocapitalize="none" autocomplete="off" spellcheck="false" required></label>
       <p class="hint">Friends use your username to find you.</p>
-      <button class="primary">Create account</button>
+      <button class="primary">Get in</button>
     </form>
     <form id="signIn" hidden>
       <label>Sign-in code<input id="code" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
@@ -33,17 +34,19 @@
 </main>
 
 <div id="app" hidden>
-  <aside id="side" class="glass">
-    <div class="brand"><span>Back Row</span><button id="looksBtn" class="round" aria-label="Change theme" title="Change theme"></button></div>
-    <button id="newChat" class="pill"></button>
+  <aside id="side" class="tile">
     <nav id="nav" aria-label="Main"></nav>
     <div id="callCard"></div>
-    <button id="meCard" aria-label="Settings"></button>
+    <div id="tools">
+      <button id="looksBtn" aria-label="Themes" title="Themes"></button>
+      <button id="newChat" aria-label="New chat" title="New chat"></button>
+      <button id="meCard" aria-label="Settings" title="Settings"></button>
+    </div>
   </aside>
 
-  <section id="list" class="glass" aria-label="Messages">
-    <header><h2>Messages</h2><button id="newChat2" class="round" aria-label="New chat"></button></header>
-    <label class="search"><span></span><input id="find" type="search" placeholder="Search" aria-label="Search chats"></label>
+  <section id="list" class="tile" aria-label="Chats">
+    <header><h1>Chats</h1><button id="newChat2" class="sq c1" aria-label="New chat"></button></header>
+    <input id="find" type="search" placeholder="Search" aria-label="Search chats">
     <div id="chats" class="scroll"></div>
   </section>
 
@@ -54,7 +57,7 @@
       <div id="people"></div>
       <p id="empty"></p>
       <div id="lines" aria-live="polite"></div>
-      <form id="quick" hidden><input maxlength="500" placeholder="Say something" aria-label="Message" autocomplete="off" enterkeyhint="send"><button class="round go" aria-label="Send"></button></form>
+      <form id="quick" hidden><input maxlength="500" placeholder="Say something" aria-label="Message" autocomplete="off" enterkeyhint="send"><button class="sq c2" aria-label="Send"></button></form>
       <div id="floats" aria-hidden="true"></div>
       <div id="inkbar" role="toolbar" aria-label="Drawing" hidden></div>
       <div id="emojis" role="toolbar" aria-label="Reactions" hidden></div>
@@ -68,31 +71,35 @@
     <section id="dock" class="scroll" hidden></section>
   </section>
 
-  <section id="main" class="glass">
+  <section id="main">
     <div id="home" class="page scroll"></div>
     <div id="friends" class="page scroll">
-      <h2>Friends</h2>
-      <form id="addForm" class="addrow"><input id="addName" placeholder="Add a friend by username" aria-label="Friend's username" autocapitalize="none" spellcheck="false" autocomplete="off" required><button class="primary">Add</button></form>
-      <p id="addNote" role="status"></p>
+      <div id="friendTop">
+        <div id="asking"></div>
+        <section class="tile c2"><h2>Send your link.<br>They pick a name, done.</h2><button id="inviteBtn" class="primary" data-k="invite2"></button></section>
+        <section class="tile"><h2>Know their username?</h2><form id="addForm" class="addrow"><input id="addName" placeholder="@username" aria-label="Friend's username" autocapitalize="none" spellcheck="false" autocomplete="off" required><button class="primary c3">Add</button></form><p id="addNote" role="status"></p></section>
+      </div>
       <div id="friendList"></div>
     </div>
-    <div id="chat">
+    <div id="gamesPage" class="page scroll"></div>
+    <div id="looks" class="page scroll"></div>
+    <div id="chat" class="tile">
       <header id="chatHead"></header>
       <div id="messages" class="scroll" tabindex="0" aria-label="Conversation"></div>
       <p id="typing" aria-live="polite"></p>
       <form id="composer">
         <div id="attached" hidden></div>
-        <textarea id="text" rows="1" placeholder="Write a message" aria-label="Write a message" maxlength="4000"></textarea>
         <div class="tools">
-          <button type="button" id="attach" class="round" aria-label="Send a picture"></button>
+          <button type="button" id="attach" class="sq bare" aria-label="Send a picture"></button>
+          <textarea id="text" rows="1" placeholder="Message" aria-label="Message" maxlength="4000"></textarea>
           <input type="file" id="file" accept="image/*" hidden>
-          <button id="sendBtn" class="round go" aria-label="Send"></button>
+          <button id="sendBtn" class="sq c2" aria-label="Send"></button>
         </div>
       </form>
     </div>
   </section>
 
-  <aside id="info" class="glass scroll" aria-label="Details"></aside>
+  <aside id="info" class="scroll" aria-label="Details"></aside>
 </div>
 
 <div id="ring" class="float" role="alertdialog" aria-label="Incoming call" hidden></div>

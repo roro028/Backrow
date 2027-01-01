@@ -1,17 +1,36 @@
 // The games panel. The server runs the rules; this only draws what it sends.
-import { icon, h, avatar } from "./ui.js";
+import { icon, h, avatar, raw } from "./ui.js";
 
-const LIST = [
-  ["trivia", "Trivia", "Ten questions. Most right answers wins.", 1, "❓"],
-  ["rather", "Would You Rather", "Choose a side, then see who agrees.", 1, "⚖️"],
-  ["word", "Five Letters", "Six tries to find the same secret word.", 1, "🔤"],
-  ["links", "Link Up", "Sort 16 words into four groups, together.", 1, "🔗"],
-  ["domino", "Domino Fit", "Place every domino so each area's rule works.", 1, "🎲"],
-  ["cross", "Crossword", "Fill in one crossword as a team.", 1, "✏️"],
-  ["sketch", "Sketch and Guess", "One draws, everyone else races to guess.", 2, "🎨"],
-  ["four", "Four in a Row", "Drop discs. First to line up four wins.", 2, "🔴"],
-];
-const titleOf = (id) => LIST.find((g) => g[0] === id)?.[1] || "Game";
+export const LIST = [
+  ["trivia", "Trivia", "Ten questions, most right wins", 1, "c1"],
+  ["rather", "Would You Rather", "Pick a side, see who agrees", 1, ""],
+  ["word", "Five Letters", "Same word for everyone", 1, "c4"],
+  ["links", "Link Up", "Sort 16 words into four groups", 1, "c2"],
+  ["domino", "Domino Fit", "Every area has a rule", 1, "c3"],
+  ["cross", "Crossword", "One grid, everyone types", 1, ""],
+  ["sketch", "Sketch and Guess", "One draws, the rest race", 2, "paper2"],
+  ["four", "Four in a Row", "Two play, others heckle", 2, "c2"],
+].map(([id, name, about, min, color]) => ({ id, name, about, min, color }));
+
+/* ---------- little pictures for each game ---------- */
+const sq = (cols, cells, size) => `<span class="art squares" style="--n:${cols};--z:${size}px">${cells.map((c) => `<i style="background:${c}"></i>`).join("")}</span>`;
+const K = "#000", W = "#fff", B = "var(--c2)";
+const pips = { 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8] };
+const bone = (a, b, r) => `<span class="bone" style="transform:rotate(${r}deg)">${[a, b].map((n) => `<span>${Array.from({ length: 9 }, (_, i) => `<i${pips[n].includes(i) ? ' class="on"' : ""}></i>`).join("")}</span>`).join("")}</span>`;
+const letters = ["  A    ", "CACTUS ", "  T    ", "  OTTER", "  R   O", "      W"].flatMap((l, y) => [...l].map((c, x) => c === " " ? "" : `<rect x="${x * 29}" y="${y * 29}" width="27" height="27" rx="5" fill="#fff" stroke="#0003"/><text x="${x * 29 + 13.5}" y="${y * 29 + 19.5}" text-anchor="middle" font-size="16" font-weight="700" fill="#000">${c}</text>`)).join("");
+const discs = ["......", "......", "...y..", ".yr.y.", "yrrry."].flatMap((l, y) => [...l].map((c, x) => `<circle cx="${18 + x * 30}" cy="${18 + y * 30}" r="12" fill="${{ ".": "#0004", y: "#FFD43A", r: "#FF6B5B" }[c]}"/>`)).join("");
+const ART = {
+  trivia: '<span class="art huge">?</span>',
+  rather: '<span class="art sides"><span class="c3">A dragon the size of a cat</span><span class="c4">A cat the size of a dragon</span></span>',
+  word: sq(5, [K, W, K, K, W, B, W, K, B, K, B, B, B, B, B], 38),
+  links: sq(4, [...["var(--c1)", "var(--c3)", "var(--c4)", W].flatMap((c) => [c, c, c, c])], 42),
+  domino: `<span class="art bones">${bone(5, 3, -8)}${bone(2, 4, 6)}</span>`,
+  cross: `<svg class="art" viewBox="0 0 203 174" width="190">${letters}</svg>`,
+  sketch: '<svg class="art" viewBox="0 0 190 170" width="170" style="fill:none;stroke-width:8"><path d="M46 92l2 62 92 2 1-62" stroke="#000"/><path d="M30 98L94 36l66 60" stroke="#E5484D"/><path d="M82 154v-36l26 1v36" stroke="#2F5BFF"/><circle cx="160" cy="30" r="15" stroke="#E0A800"/></svg>',
+  four: `<svg class="art" viewBox="0 0 186 156" width="190" style="stroke:none">${discs}</svg>`,
+};
+export function art(id) { const el = raw(ART[id]); el.setAttribute("aria-hidden", "true"); return el; }
+const infoOf = (id) => LIST.find((g) => g.id === id) || LIST[0], titleOf = (id) => infoOf(id).name;
 let cur = null, panel = null, ui = null, seen = 0, sketchInk = [], sketchTurn = 0, sketchEnds = 0;
 
 const b = (cls, label, onclick, extra = {}) => h("button", { type: "button", class: cls, onclick, ...extra }, label);
@@ -55,13 +74,14 @@ export function gameKey(e, open) {
 }
 
 function head(title, ...buttons) {
-  return h("header", { class: "dockhead" }, h("h2", {}, title), ...buttons, h("button", { type: "button", class: "round", "aria-label": "Hide panel", onclick: () => panel.ctx.close() }, icon("x")));
+  return h("header", { class: "dockhead" }, h("h2", {}, title), ...buttons, h("button", { type: "button", class: "sq", "aria-label": "Hide panel", onclick: () => panel.ctx.close() }, icon("x")));
 }
 function draw() {
+  panel.el.className = "scroll tile" + (cur ? " play " + infoOf(cur.id).color : "");
   if (!cur) {
     panel.el.replaceChildren(head("Games"), h("p", { class: "fine" }, "One game at a time for the whole call. Start one and the others can join in from Games."),
-      h("div", { class: "gamelist" }, LIST.map(([id, name, about, min, e]) => h("button", { type: "button", class: "card gamecard", disabled: min > 1 && panel.ctx.alone(), onclick: () => begin(id) },
-        h("i", {}, e), h("span", {}, h("strong", {}, name), h("small", {}, min > 1 && panel.ctx.alone() ? "Needs at least two people." : about))))),
+      h("div", { class: "gamelist" }, LIST.map(({ id, name, about, min, color }) => h("button", { type: "button", class: "gamecard " + color, disabled: min > 1 && panel.ctx.alone(), onclick: () => begin(id) },
+        h("span", {}, h("strong", {}, name), h("small", {}, min > 1 && panel.ctx.alone() ? "Needs at least two people." : about))))),
       h("p", { class: "gamenote", role: "status" }));
     return;
   }
@@ -107,7 +127,7 @@ const MAKE = {
   word() {
     let typed = "", v = null, busy = false;
     const grid = h("div", { class: "wgrid", role: "img" }), keys = h("div", { class: "wkeys" }), others = h("div", { class: "wothers" }), end = h("p", { class: "result" });
-    const M = ["no", "near", "yes"];
+    const M = ["no", "near", "yes"], key = h("p", { class: "fine legend" }, h("i", { class: "yes" }), "right spot ", h("i", { class: "near" }), "wrong spot ", h("i", { class: "no" }), "not in the word");
     const enter = async () => { if (busy || v.done) return; if (typed.length < 5) return say("Enter a five-letter word."); busy = true; const w = typed; if (await act({ do: "guess", w })) { typed = ""; paintIt(); } busy = false; };
     const press = (k) => { if (!v || v.done) return; say(""); if (k === "Enter") return enter(); if (k === "Backspace") typed = typed.slice(0, -1); else if (/^[a-z]$/i.test(k) && typed.length < 5) typed += k.toLowerCase(); paintIt(); };
     function paintIt() {
@@ -120,7 +140,7 @@ const MAKE = {
       for (const r of v.rows) [...r.w].forEach((c, i) => (best[c] = Math.max(best[c] ?? -1, r.m[i])));
       keys.replaceChildren(...["qwertyuiop", "asdfghjkl", "+zxcvbnm-"].map((l) => h("div", {}, [...l].map((c) => c === "+" ? b("big", "Enter", () => press("Enter")) : c === "-" ? b("big", "⌫", () => press("Backspace"), { "aria-label": "Delete" }) : b(best[c] != null ? M[best[c]] : "", c, () => press(c))))));
     }
-    return { root: h("div", {}, grid, end, keys, others), update(nv) {
+    return { root: h("div", {}, grid, key, end, keys, others), update(nv) {
       v = nv; paintIt();
       keys.hidden = v.done;
       end.replaceChildren(...(v.done ? [v.won ? "You got it in " + v.rows.length + ". " : "The word was ", h("strong", {}, v.word.toUpperCase()), v.all ? "" : ". Waiting for the others."] : []));

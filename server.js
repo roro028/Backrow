@@ -129,7 +129,7 @@ async function stateOf(id) {
     chats: chats.map((c) => ({
       id: c.id, kind: c.kind, name: c.name, created: c.created, unread: Number(c.unread), lastRead: c.last_read,
       members: mem.filter((m) => m.chat === c.id).map((m) => m.person),
-      last: last.find((m) => m.chat === c.id) || null, inCall: inCall(c.id),
+      last: last.find((m) => m.chat === c.id) || null, inCall: inCall(c.id), since: calls.get(c.id)?.started || null,
     })),
   };
 }
@@ -264,7 +264,7 @@ let linkSecret;
 // chat -> { started, message, host, removed: Set(user), table: games, people: Map(pid -> { ws, user, timer }) }
 const calls = new Map();
 const inCall = (chat) => [...new Set([...(calls.get(chat)?.people.values() || [])].map((p) => p.user))];
-const callChanged = (chat) => sendChat(chat, { t: "call", chat, inCall: inCall(chat) });
+const callChanged = (chat) => sendChat(chat, { t: "call", chat, inCall: inCall(chat), since: calls.get(chat)?.started || null });
 const inRoom = (chat, msg, except) => { for (const [pid, p] of calls.get(chat)?.people || []) if (pid !== except) send(p.ws, msg); };
 
 const toUser = (chat, user, msg) => { for (const p of calls.get(chat)?.people.values() || []) if (p.user === user) send(p.ws, { t: "room", ...msg }); };
