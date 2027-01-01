@@ -1,16 +1,17 @@
 {
   "name": "backrow",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Video calls for watching things together",
+  "description": "Chat, call and watch things together",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.13"
   },
   "dependencies": {
+    "pg": "^8.23.1",
     "ws": "^8.23.4"
   }
 }

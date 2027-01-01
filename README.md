@@ -1,49 +1,49 @@
 # Back Row
 
-Video calls for watching things together. Use Chrome or Edge on a computer.
+Chat with friends, call them, and watch things together. Use Chrome or Edge on
+a computer to share movies. Chatting and calling also work in a phone browser.
 
-## Run it
+## Put it online
 
-1. Install Node.js 18 or newer from https://nodejs.org
-2. Open a terminal in this folder and run:
+1. Upload everything in this folder to your GitHub repository, except
+   `node_modules`. `package.json` must be at the top level.
+2. Your host (Render, Railway or similar) builds with `npm install` and starts
+   with `npm start`. It needs Node 22.13 or newer.
+3. Set these environment variables on the host:
 
-       npm install
-       npm start
+| Name | What it is |
+|---|---|
+| `DATABASE_URL` | Postgres connection string. **Without it, accounts and messages are erased whenever the host restarts.** |
+| `TURN_URL`, `TURN_USER`, `TURN_PASS` | Your relay, so calls connect on every network |
 
-3. Open http://localhost:3000
+To check, open your address with `/status.json` on the end. You want
+`"relay":true` and `"storage":"postgres"`.
 
-To try it alone, open the invite link in a second browser window.
+### Getting a free database (Neon)
 
-## Call a friend
+1. Sign up at https://neon.com and create a project.
+2. Press Connect and copy the connection string. It starts with `postgresql://`.
+3. Paste it as `DATABASE_URL` on your host. Keep it private: it opens the
+   whole database.
 
-Camera and screen sharing only work on https links, so a friend can't use your
-localhost address. With the app running, open a second terminal and run:
+## Run it on your computer
 
-    npx cloudflared tunnel --url http://localhost:3000
+    npm install
+    npm start
 
-It prints a link ending in trycloudflare.com. Open that link yourself, start a
-call, press Copy link, and send it. It works while both terminals stay open,
-and the address changes each time.
+Open http://localhost:3000. Data is kept in `backrow.db` in this folder.
 
-For a permanent address, put this folder on any host that runs Node and
-supports WebSockets. Start command: `npm start`.
+## How signing in works
 
-## Watching
-
-- Press Share screen, pick the movie's tab, and turn on the tab audio switch.
-- For full screen, come back to Back Row and press Full screen. The movie plays
-  there with everyone's faces on it. Drag the faces, or press Face size.
-- Keys: M mute, V camera, P pop out, F full screen.
-
-## If a friend gets stuck on "connecting"
-
-Some networks block direct connections and need a relay (TURN) server. Get one
-from any TURN provider and set these before `npm start`:
-TURN_URL, TURN_USER, TURN_PASS.
+People choose a name and a username. Their browser remembers them. Each account
+has one sign-in code, shown when it is created and in Settings, for using
+another device. There is no way to recover an account if the code is lost.
 
 ## Limits
 
-- Up to 6 people. The sharer uploads one copy of the movie per viewer, at up to
-  8 Mbps each, so big groups need a fast upload.
+- Calls: up to 6 people. Groups: up to 30.
+- The person sharing uploads one copy of the movie per viewer, at up to 8 Mbps
+  each, so bigger groups need a fast upload.
+- Messages are stored on your database and are not end-to-end encrypted.
 - Netflix, Prime Video and similar usually show up black when shared. That is
   their copy protection.

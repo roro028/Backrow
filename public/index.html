@@ -2,48 +2,93 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#06120d">
 <title>Back Row</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M7 5h18a4 4 0 0 1 4 4v18H3V9a4 4 0 0 1 4-4z' fill='%23b3264a'/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%23143325'/><path d='M8 22v-7a3 3 0 0 1 6 0v2h4v-2a3 3 0 0 1 6 0v7z' fill='%2384dfa0'/></svg>">
 <link rel="stylesheet" href="style.css">
 </head>
-<body data-view="lobby">
+<body>
+<div id="sky" aria-hidden="true"></div>
 
-<main id="lobby">
-  <h1>Back Row</h1>
-  <div id="screen">
-    <video id="preview" autoplay playsinline muted></video>
-    <p id="previewNote">Your browser will ask to use your camera and mic.</p>
+<main id="welcome" hidden>
+  <div class="glass card">
+    <h1>Back Row</h1>
+    <p id="welcomeText">Chat, call and watch things with your friends. No email, no phone number.</p>
+    <form id="signUp">
+      <label>Your name<input id="newName" maxlength="30" autocomplete="nickname" required></label>
+      <label>Username<input id="newUser" maxlength="20" autocapitalize="none" autocomplete="off" spellcheck="false" required></label>
+      <p class="hint">Friends use your username to find you.</p>
+      <button class="primary">Create account</button>
+    </form>
+    <form id="signIn" hidden>
+      <label>Sign-in code<input id="code" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+      <p class="hint">On your other device, open Settings in Back Row and copy it from there.</p>
+      <button class="primary">Sign in</button>
+    </form>
+    <p id="welcomeError" class="error" role="alert"></p>
+    <button id="swap" class="text">I already have an account</button>
   </div>
-  <form id="joinForm">
-    <input id="name" name="name" aria-label="Your name" placeholder="Your name" maxlength="30" autocomplete="nickname" required>
-    <button id="joinBtn" class="primary">Start a call</button>
-  </form>
-  <p id="lobbyNote" role="status"></p>
-  <div class="seats" aria-hidden="true"></div>
 </main>
 
-<main id="call" data-mode="grid" data-faces="m">
-  <div id="stage"><video id="movie" autoplay playsinline></video></div>
-  <p id="stageNote"></p>
-  <div id="people"></div>
-  <div id="empty">
-    <p>You're the first one here. Send this link to whoever you're watching with.</p>
-    <button id="copyBig" class="primary">Copy invite link</button>
-  </div>
-  <div id="toast" role="status"></div>
-  <nav id="bar" aria-label="Call controls">
-    <button id="mic" title="M"></button>
-    <button id="cam" title="V"></button>
-    <button id="share"></button>
-    <button id="pop" title="P"></button>
-    <button id="size"></button>
-    <button id="full" title="F"></button>
-    <button id="copy"></button>
-    <button id="leave"></button>
-  </nav>
-</main>
+<div id="app" hidden>
+  <aside id="side" class="glass">
+    <div class="brand">Back Row</div>
+    <button id="newChat" class="pill"></button>
+    <nav id="nav" aria-label="Main"></nav>
+    <div id="callCard"></div>
+    <button id="meCard" aria-label="Settings"></button>
+  </aside>
 
+  <section id="list" class="glass" aria-label="Messages">
+    <header><h2>Messages</h2><button id="newChat2" class="round" aria-label="New chat"></button></header>
+    <label class="search"><span></span><input id="find" type="search" placeholder="Search" aria-label="Search chats"></label>
+    <div id="chats" class="scroll"></div>
+  </section>
+
+  <section id="call" data-mode="grid" data-faces="m" aria-label="Call" hidden>
+    <div id="stage"><video id="movie" autoplay playsinline></video></div>
+    <p id="stageNote"></p>
+    <div id="people"></div>
+    <p id="empty"></p>
+    <nav id="bar" aria-label="Call controls">
+      <button id="mic" title="M"></button><button id="cam" title="V"></button><button id="share"></button>
+      <button id="pop" title="P"></button><button id="size"></button><button id="full" title="F"></button>
+      <button id="talk"></button><button id="leave"></button>
+    </nav>
+    <div id="callToast" class="toast" role="status"></div>
+  </section>
+
+  <section id="main" class="glass">
+    <div id="home" class="page scroll"></div>
+    <div id="friends" class="page scroll">
+      <h2>Friends</h2>
+      <form id="addForm" class="addrow"><input id="addName" placeholder="Add a friend by username" aria-label="Friend's username" autocapitalize="none" spellcheck="false" autocomplete="off" required><button class="primary">Add</button></form>
+      <p id="addNote" role="status"></p>
+      <div id="friendList"></div>
+    </div>
+    <div id="chat">
+      <header id="chatHead"></header>
+      <div id="messages" class="scroll" tabindex="0" aria-label="Conversation"></div>
+      <p id="typing" aria-live="polite"></p>
+      <form id="composer">
+        <div id="attached" hidden></div>
+        <textarea id="text" rows="1" placeholder="Write a message" aria-label="Write a message" maxlength="4000"></textarea>
+        <div class="tools">
+          <button type="button" id="attach" class="round" aria-label="Send a picture"></button>
+          <input type="file" id="file" accept="image/*" hidden>
+          <button id="sendBtn" class="round go" aria-label="Send"></button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <aside id="info" class="glass scroll" aria-label="Details"></aside>
+</div>
+
+<div id="ring" class="float" role="alertdialog" aria-label="Incoming call" hidden></div>
+<div id="toast" class="toast" role="status"></div>
+<dialog id="dialog" class="float"></dialog>
 <script type="module" src="app.js"></script>
 </body>
 </html>
