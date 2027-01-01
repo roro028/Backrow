@@ -6,6 +6,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { WebSocketServer } = require("ws");
 const { open } = require("./db");
+const { Table, Nope } = require("./games");
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC = path.join(__dirname, "public");
@@ -260,10 +261,22 @@ const linkCode = (id) => crypto.createHmac("sha256", linkSecret).update(id).dige
 let linkSecret;
 
 /* ---------- calls: introduce the browsers to each other ---------- */
-const calls = new Map(); // chat -> { started, message, people: Map(pid -> { ws, user, timer }) }
+// chat -> { started, message, host, removed: Set(user), table: games, people: Map(pid -> { ws, user, timer }) }
+const calls = new Map();
 const inCall = (chat) => [...new Set([...(calls.get(chat)?.people.values() || [])].map((p) => p.user))];
 const callChanged = (chat) => sendChat(chat, { t: "call", chat, inCall: inCall(chat) });
 const inRoom = (chat, msg, except) => { for (const [pid, p] of calls.get(chat)?.people || []) if (pid !== except) send(p.ws, msg); };
+
+const toUser = (chat, user, msg) => { for (const p of calls.get(chat)?.people.values() || []) if (p.user === user) send(p.ws, { t: "room", ...msg }); };
+// After anyone comes or goes: keep a host, and tell the game who's playing.
+function roster(chat) {
+  const call = calls.get(chat);
+  if (!call) return;
+  const users = inCall(chat);
+  if (!users.includes(call.host)) call.host = users[0];
+  inRoom(chat, { t: "room", kind: "host", id: call.host });
+  if (String(call.table.players) !== String(users)) call.table.seat(users);
+}
 
 async function joinCall(ws, { chat, pid }) {
   need(typeof pid === "string" && /^\w{16,64}$/.test(pid), "Couldn't join the call.");
@@ -271,14 +284,17 @@ async function joinCall(ws, { chat, pid }) {
   let call = calls.get(chat);
   const before = call?.people.get(pid);
   need(!before || before.user === ws.me, "Couldn't join the call.");
+  need(!call?.removed.has(ws.me), "The host removed you from this call.");
   need(before || !call || call.people.size < MAX_IN_CALL, `This call is full (${MAX_IN_CALL} people).`);
   const fresh = !call;
-  if (fresh) calls.set(chat, (call = { started: Date.now(), people: new Map() }));
+  if (fresh) calls.set(chat, (call = { started: Date.now(), host: ws.me, removed: new Set(), table: new Table([], (user, msg) => toUser(chat, user, msg)), people: new Map() }));
   if (before) clearTimeout(before.timer);
   call.people.set(pid, { ws, user: ws.me });
   ws.calls.set(pid, chat);
   send(ws, { t: "room", kind: "welcome", resumed: !!before, peers: [...call.people].filter(([p]) => p !== pid).map(([p, v]) => ({ id: p, user: v.user })) });
   inRoom(chat, { t: "room", kind: "joined", id: pid, user: ws.me, resumed: !!before }, pid);
+  roster(chat);
+  call.table.show(ws.me);
   await callChanged(chat);
   if (fresh) {
     for (const id of await memberIds(chat)) if (id !== ws.me) sendUser(id, { t: "ring", chat, from: ws.me });
@@ -293,8 +309,27 @@ function hangUp(chat, pid) {
   p.ws.calls.delete(pid);
   call.people.delete(pid);
   inRoom(chat, { t: "room", kind: "left", id: pid });
-  if (!call.people.size) { calls.delete(chat); if (call.message) closeCall(call).catch(console.error); }
+  roster(chat);
+  if (!call.people.size) { call.table.stop(); calls.delete(chat); if (call.message) closeCall(call).catch(console.error); }
   callChanged(chat).catch(console.error);
+}
+// Things only the host may do to someone in the call.
+function hostDoes(ws, { pid, what, who }) {
+  const chat = ws.calls.get(pid), call = calls.get(chat);
+  need(call, "You're not in a call.");
+  need(call.host === ws.me, "Only the host can do that.");
+  if (what === "muteAll") {
+    for (const id of inCall(chat)) if (id !== ws.me) toUser(chat, id, { kind: "hostDid", what: "mute", by: ws.me });
+    return;
+  }
+  need(typeof who === "string" && who !== ws.me && inCall(chat).includes(who), "They've already left.");
+  if (what === "mute" || what === "unshare") toUser(chat, who, { kind: "hostDid", what, by: ws.me });
+  else if (what === "host") { call.host = who; roster(chat); }
+  else if (what === "remove") {
+    call.removed.add(who);
+    toUser(chat, who, { kind: "hostDid", what, by: ws.me });
+    for (const [p, v] of [...call.people]) if (v.user === who) hangUp(chat, p);
+  }
 }
 async function closeCall(call) { // the "started a call" line becomes "call, 1 h 52 min"
   const m = call.message;
@@ -341,6 +376,9 @@ wss.on("connection", (ws, req) => {
       if (msg.t === "signal") { // the busy one, so first
         const chat = ws.calls.get(msg.pid), to = chat && calls.get(chat)?.people.get(msg.to);
         if (to) send(to.ws, { t: "room", kind: "signal", from: msg.pid, data: msg.data });
+      } else if (msg.t === "cast") { // reactions and drawing: pass along, keep nothing
+        const chat = ws.calls.get(msg.pid);
+        if (chat && raw.length < 16384 && limit("cast" + msg.pid, 500, 10000)) inRoom(chat, { t: "room", kind: "cast", from: msg.pid, user: ws.me, data: msg.data }, msg.pid);
       } else if (msg.t === "signUp" && !ws.me) {
         reply({ ok: 1, key: await signUp(ip, msg) });
       } else if (msg.t === "signIn" && !ws.me) {
@@ -363,12 +401,24 @@ wss.on("connection", (ws, req) => {
       } else if (msg.t === "hangUp") {
         const chat = ws.calls.get(msg.pid);
         if (chat) hangUp(chat, msg.pid);
+      } else if (msg.t === "host") {
+        hostDoes(ws, msg);
+        reply({ ok: 1 });
+      } else if (msg.t === "game") {
+        const table = calls.get(ws.calls.get(msg.pid))?.table;
+        need(table, "You're not in a call.");
+        need(limit("game" + ws.me, 400, 10000), "Slow down a little.");
+        if (msg.do === "start") table.start(ws.me, String(msg.game), msg.opts);
+        else if (msg.do === "act") table.act(ws.me, msg.a);
+        else if (msg.do === "end") table.end();
+        reply({ ok: 1 });
       } else if (Object.hasOwn(does, msg.t)) {
         reply({ ok: 1, ...(await does[msg.t]({ me: ws.me, ws }, msg)) });
       }
     } catch (err) {
-      if (!(err instanceof Oops)) console.error(err);
-      reply({ error: err instanceof Oops ? err.message : "Something broke on the server. Try again." });
+      const fine = err instanceof Oops || err instanceof Nope;
+      if (!fine) console.error(err);
+      reply({ error: fine ? err.message : "Something broke on the server. Try again." });
     }
   });
 

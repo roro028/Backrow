@@ -33,6 +33,26 @@ To check, open your address with `/status.json` on the end. You want
 
 Open http://localhost:3000. Data is kept in `backrow.db` in this folder.
 
+## During a call
+
+- **React:** tap the smiley, or press 1 to 0 on the keyboard. The pop-out
+  window has reactions too.
+- **Draw:** appears while someone shares a tab or window. Everyone watching in
+  Back Row sees the drawings; they are not drawn on the real screen.
+- **Games:** one game at a time per call. Add your own questions and puzzles
+  in `games/content.js`.
+- **People:** a volume slider for each person and for the movie. The host (who
+  started the call) can mute, stop a share, remove someone or pass on the role.
+
+- **Full screen:** new chat messages pop up over the video and fade. The Chat
+  button opens a reply box without leaving full screen.
+
+## Themes
+
+The palette button (or Settings, on a phone) has ready-made themes, light and
+dark, backgrounds, your own photo and accent colours. Each person picks their
+own, and it is saved in their browser.
+
 ## How signing in works
 
 People choose a name and a username. Their browser remembers them. Each account

@@ -1,14 +1,16 @@
 // Everything about being in a call: cameras, movie sharing, pop-out faces.
 import { icon, h, avatar } from "./ui.js";
+import * as ink from "./ink.js";
+import { gamePanel, onGame, onGameInk, gameKey, closeGame } from "./games.js";
 const $ = (id) => document.getElementById(id);
-const call = $("call"), people = $("people"), movie = $("movie");
+const call = $("call"), view = $("view"), people = $("people"), movie = $("movie");
 
 let hub; // given by app.js: { send, ask, person, changed, label }
 export const setHub = (x) => (hub = x);
 let iceServers = [];
 export const setIce = (list) => (iceServers = list);
 
-const me = { pid: null, chat: null, micOn: false, camOn: false, cam: new MediaStream(), screen: null, surface: null };
+const me = { pid: null, chat: null, micOn: false, camOn: false, cam: new MediaStream(), screen: null, surface: null, host: null };
 const peers = new Map();   // call id -> { pc, user, meta, streams, ... }
 export const current = me;
 const nameOf = (user) => hub.person(user).name;
@@ -41,6 +43,8 @@ export async function joinCall(chat, { video }) {
   me.camOn = me.cam.getVideoTracks().length > 0;
   me.pid = crypto.randomUUID().replaceAll("-", "");
   me.chat = chat;
+  // On a phone the call gets the whole screen; messages pop up over it.
+  if (phone.matches) $("app").classList.add("nochat");
   hub.changed();
   render();
   wake();
@@ -65,10 +69,16 @@ export function leaveCall() {
   me.cam.getTracks().forEach((t) => t.stop());
   me.cam = new MediaStream();
   closePip();
-  if (document.fullscreenElement) document.exitFullscreen();
+  setFull(false);
+  $("lines").replaceChildren();
   tiles.forEach((el) => el.remove());
   tiles.clear();
   movie.srcObject = null;
+  ink.wipe();
+  me.host = null;
+  closeGame();
+  openDock(null);
+  $("emojis").hidden = true;
   hub.changed();
 }
 addEventListener("pagehide", () => me.chat && hub.send({ t: "hangUp", pid: me.pid }));
@@ -91,6 +101,18 @@ export function onRoom(msg) {
     const p = peers.get(msg.id);
     if (p) toast(`${p.name} left`);
     dropPeer(msg.id);
+  } else if (msg.kind === "host") {
+    if (me.host && me.host !== msg.id && peers.size) toast(msg.id === hub.person().id ? "You're the host now" : `${nameOf(msg.id)} is the host now`);
+    me.host = msg.id;
+  } else if (msg.kind === "hostDid") return hostDid(msg);
+  else if (msg.kind === "cast") return onCast(msg);
+  else if (msg.kind === "ink") return onGameInk(msg.ink);
+  else if (msg.kind === "game") {
+    const fresh = onGame(msg.game);
+    if (fresh && dock !== "games") {
+      if (msg.game.by === hub.person().id) openDock("games");
+      else toast(`${nameOf(msg.game.by)} started a game. Press Games to play.`, 7000);
+    }
   } else if (msg.kind === "signal") return onSignal(msg.from, msg.data);
   render();
 }
@@ -148,10 +170,11 @@ async function joinIn(peer) {
   }
 }
 
-async function onSignal(from, { meta, description, candidate }) {
+async function onSignal(from, { meta, description, candidate, ink: drawn }) {
   const peer = peers.get(from);
   if (!peer) return;
   const { pc } = peer;
+  if (drawn) return ink.onInk(from, peer.name, drawn);
   if (meta) {
     const startedSharing = meta.screenId && meta.screenId !== peer.meta.screenId;
     peer.meta = meta;
@@ -177,6 +200,7 @@ async function onSignal(from, { meta, description, candidate }) {
       if (!peer.linked) {
         peer.linked = true;
         if (me.screen) sendScreen(peer);   // they arrived mid-movie
+        for (const s of ink.myInk()) signal(from, { ink: s });
       }
     } else if (candidate && !pc.remoteDescription) {
       peer.early.push(candidate);
@@ -318,6 +342,8 @@ function faces() {
 function button(id, name, label, cls = "") {
   const b = $(id);
   b.className = cls;
+  b.title = label;
+  b.setAttribute("aria-label", label);
   b.replaceChildren(icon(name), h("span", {}, label));
 }
 
@@ -332,6 +358,7 @@ export function render() {
     el.className = "tile" + (f.me ? " me" : "") + (f.camOn ? "" : " camoff");
     video.muted = !!f.me;
     setStream(video, f.stream);
+    if (!f.me) video.volume = volume(f.user);
     const face = el.querySelector(".face"), person = hub.person(f.user);
     if (face.dataset.of !== person.name + person.avatar) { face.dataset.of = person.name + person.avatar; face.replaceChildren(avatar(person)); }
     el.querySelector(".label").textContent = f.name + f.note;
@@ -344,7 +371,9 @@ export function render() {
   const mine = me.screen && me.surface !== "monitor";
   const showing = from ? from.streams.get(from.meta.screenId) : mine ? me.screen : null;
   movie.muted = !from;
+  if (movie.srcObject && movie.srcObject !== showing) ink.wipe();   // that picture is gone, so are its drawings
   setStream(movie, showing);
+  movie.volume = volume("movie");
 
   call.dataset.mode = showing ? "watch" : peers.size === 1 ? "duo" : "grid";
   people.style.setProperty("--cols", Math.ceil(Math.sqrt(list.length)));
@@ -357,13 +386,116 @@ export function render() {
   button("mic", me.micOn ? "mic" : "micOff", me.micOn ? "Mute" : "Unmute", me.micOn ? "" : "off");
   button("cam", me.camOn ? "cam" : "camOff", me.camOn ? "Camera off" : "Camera on", me.camOn ? "" : "off");
   button("share", "share", me.screen ? "Stop sharing" : "Share screen", me.screen ? "on" : "");
+  button("draw", "pen", "Draw", ink.drawing ? "on" : "");
+  button("react", "smile", "React", $("emojis").hidden ? "" : "on");
+  button("games", "game", "Games", dock === "games" ? "on" : "");
+  button("crew", "friends", "People", dock === "people" ? "on" : "");
   button("pop", "pop", pip ? "Close pop-out" : "Pop out", pip ? "on" : "");
   button("size", "size", "Face size");
-  button("full", "full", document.fullscreenElement ? "Exit full screen" : "Full screen");
-  button("talk", "chat", "Chat", document.getElementById("app").classList.contains("nochat") ? "" : "on");
+  button("full", "full", isFull() ? "Exit full screen" : "Full screen");
+  button("talk", "chat", "Chat", (isFull() ? call.classList.contains("quick") : !$("app").classList.contains("nochat")) ? "on" : "");
   button("leave", "hang", "Leave");
+  call.classList.toggle("docked", !!dock);
+  if (dock === "people") crewPanel();
   renderPip();
   hub.side();
+}
+
+/* ---------- reactions ---------- */
+const EMOJIS = ["❤️", "😂", "😮", "😭", "🔥", "👏", "👍", "🍿", "💀", "🎉"];
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+function float(box, doc, emoji, name) {
+  const el = doc.createElement("div");
+  el.className = "floaty";
+  el.style.left = 8 + Math.random() * 74 + "%";
+  el.style.setProperty("--sway", Math.round(Math.random() * 60 - 30) + "px");
+  const e = doc.createElement("i"), n = doc.createElement("small");
+  e.textContent = emoji;
+  n.textContent = name;
+  el.append(e, n);
+  box.append(el);
+  setTimeout(() => el.remove(), calm.matches ? 1800 : 3600);
+  while (box.children.length > 40) box.firstChild.remove();
+}
+function showReaction(emoji, name) {
+  float($("floats"), document, emoji, name);
+  const p = pip?.document.getElementById("floats");
+  if (p) float(p, pip.document, emoji, name);
+}
+function react(emoji) {
+  showReaction(emoji, "You");
+  cast({ k: "emoji", e: EMOJIS.indexOf(emoji) });
+}
+const cast = (data) => hub.send({ t: "cast", pid: me.pid, data });
+$("emojis").replaceChildren(...EMOJIS.map((e, i) => h("button", { type: "button", "aria-label": "React " + e, title: `Press ${(i + 1) % 10}`, onclick: () => react(e) }, e)));
+let drewOn = 0;
+function onCast({ from, user, data }) {
+  if (!data || typeof data !== "object") return;
+  if (data.k === "emoji") return EMOJIS[data.e] && showReaction(EMOJIS[data.e], nameOf(user).split(" ")[0]);
+  ink.onInk(from, nameOf(user), data);
+  // The person sharing is usually off in another tab and can't see the drawing.
+  if (me.screen && data.k === "ink" && Date.now() - drewOn > 30000) toast(`${nameOf(user)} is drawing on your screen`);
+  if (data.k === "ink") drewOn = Date.now();
+}
+ink.setInkHub({ cast, changed: () => render() });
+
+/* ---------- volume ---------- */
+let volumes = {};
+try { volumes = JSON.parse(localStorage.getItem("volumes")) || {}; } catch {}
+const volume = (who) => (typeof volumes[who] === "number" ? Math.min(1, Math.max(0, volumes[who])) : 1);
+function setVolume(who, v) {
+  volumes[who] = v;
+  try { localStorage.setItem("volumes", JSON.stringify(volumes)); } catch {}
+  if (who === "movie") movie.volume = v;
+  peers.forEach((p) => { if (p.user === who) tile(p.id).querySelector("video").volume = v; });
+}
+
+/* ---------- side panel: people and games ---------- */
+let dock = null, crewSig = "";
+let hidChat = false;
+function openDock(what) {
+  // Games need room: tuck the chat away while the panel is open on smaller screens.
+  const app = $("app").classList;
+  if (what && !dock && !app.contains("nochat") && call.clientWidth < 1000) { app.add("nochat"); hidChat = true; }
+  if (!what && hidChat) { app.remove("nochat"); hidChat = false; }
+  dock = what;
+  crewSig = "";
+  $("dock").hidden = !what;
+  $("dock").replaceChildren();
+  if (what === "games") gamePanel($("dock"), { ask: (body) => hub.ask("game", { ...body, pid: me.pid }), me: () => hub.person().id, person: hub.person, close: () => { openDock(null); render(); }, alone: () => !peers.size, toast });
+}
+const hostDo = (what, who) => hub.ask("host", { pid: me.pid, what, who }).catch((e) => toast(e.message));
+function slider(who, label, name) {
+  const out = h("output", {}, Math.round(volume(who) * 100) + "%");
+  return h("label", { class: "vol" }, icon(name), h("input", { type: "range", min: "0", max: "100", value: String(Math.round(volume(who) * 100)), "aria-label": label, oninput: (e) => { setVolume(who, e.target.value / 100); out.textContent = e.target.value + "%"; } }), out);
+}
+function crewPanel() {
+  const mine = hub.person().id, hosting = me.host === mine, from = sharer();
+  const users = [...new Map([...peers.values()].map((p) => [p.user, p])).values()];
+  const sig = JSON.stringify([hosting, me.host, me.micOn, from?.user, users.map((p) => [p.user, p.name, p.meta.micOn, !!p.meta.screenId])]);
+  if (sig === crewSig) return;   // don't rebuild under someone's finger
+  crewSig = sig;
+  const row = (id, name, micOn, ...rest) => h("div", { class: "card crew" }, h("div", { class: "row" }, avatar(hub.person(id)), h("span", { class: "who" }, h("strong", {}, name), h("small", {}, [me.host === id && "Host", !micOn && "Muted"].filter(Boolean).join(", ") || "In the call"))), ...rest);
+  const small = (name, label, onclick, cls = "") => h("button", { type: "button", class: "ghost " + cls, onclick }, icon(name), h("span", {}, label));
+  $("dock").replaceChildren(
+    h("header", { class: "dockhead" }, h("h2", {}, "People"), h("button", { type: "button", class: "round", "aria-label": "Close", onclick: () => { openDock(null); render(); } }, icon("x"))),
+    ...(from ? [h("h3", {}, "Movie sound"), slider("movie", "Movie volume", "film")] : []),
+    h("h3", {}, "In this call"),
+    row(mine, "You", me.micOn),
+    ...users.map((p) => row(p.user, p.name, p.meta.micOn, slider(p.user, `${p.name}'s volume`, "vol"),
+      hosting && p.user !== mine && h("div", { class: "row tools2" },
+        p.meta.micOn && small("micOff", "Mute", () => hostDo("mute", p.user)),
+        p.meta.screenId && small("share", "Stop sharing", () => hostDo("unshare", p.user)),
+        small("crown", "Make host", () => hostDo("host", p.user)),
+        small("x", "Remove", async () => { if (await hub.sure(`Remove ${p.name}?`, "They won't be able to rejoin this call.", "Remove")) hostDo("remove", p.user); }, "bad")))),
+    hosting && users.length > 1 ? h("button", { type: "button", class: "pill", onclick: () => hostDo("muteAll") }, icon("micOff"), h("span", {}, "Mute everyone else")) : "",
+    h("p", { class: "fine" }, hosting ? "You're the host. People you mute can unmute themselves." : "Volumes only change what you hear."));
+}
+function hostDid({ what, by }) {
+  const who = nameOf(by);
+  if (what === "mute" && me.micOn) { toggleMic(); toast(`${who} muted you`); }
+  else if (what === "unshare" && me.screen) { stopSharing(); toast(`${who} stopped your screen share`); }
+  else if (what === "remove") { leaveCall(); hub.say(`${who} removed you from the call`); }
 }
 
 /* ---------- pop-out faces ---------- */
@@ -377,7 +509,7 @@ async function popOut(why) {
   try {
     if ("documentPictureInPicture" in window) {
       const n = Math.max(1, peers.size);
-      const w = await documentPictureInPicture.requestWindow({ width: 340, height: Math.min(720, n * 212 + 52) });
+      const w = await documentPictureInPicture.requestWindow({ width: 340, height: Math.min(720, n * 212 + 88) });
       pip = w;
       pipWhy = why;
       w.document.title = "Back Row";
@@ -409,7 +541,11 @@ const PIP_CSS = `<style>
   .f video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
   .f.movie{flex:2;background:#000}.f.movie video{object-fit:contain}
   .f b{font-size:44px}.f span{position:absolute;left:6px;bottom:6px;padding:1px 7px;border-radius:5px;background:rgb(8 20 15/.78)}
-  #c{display:flex;gap:6px;padding:6px}
+  #c{display:flex;gap:6px;padding:6px} #e{display:flex;padding:4px 6px 0} #e button{background:none;font-size:19px;padding:3px}
+  #floats{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:3}
+  .floaty{position:absolute;bottom:80px;display:grid;justify-items:center;animation:up 3.5s ease-out forwards} .floaty i{font-style:normal;font-size:34px} .floaty small{background:rgb(8 20 15/.78);padding:0 7px;border-radius:8px}
+  @keyframes up{0%{transform:translate(0,20px) scale(.5);opacity:0}12%{transform:translate(0,0) scale(1.1);opacity:1}75%{opacity:1}100%{transform:translate(var(--sway),-62vh);opacity:0}}
+  @media (prefers-reduced-motion:reduce){.floaty{animation:none}}
   button{flex:1;font:inherit;padding:8px 4px;border:0;border-radius:8px;background:#21382f;color:inherit;cursor:pointer}
   button.off{background:#eef5ef;color:#0c1a15}
   button:focus-visible{outline:2px solid #84dfa0}
@@ -419,9 +555,10 @@ function renderPip() {
   if (!pip) return;
   const d = pip.document;
   if (!d.getElementById("v")) {
-    d.body.innerHTML = '<div id="v"></div><div id="c"><button id="m"></button><button id="s">Stop sharing</button></div>';
+    d.body.innerHTML = '<div id="floats"></div><div id="v"></div><div id="e"></div><div id="c"><button id="m"></button><button id="s">Stop sharing</button></div>';
     d.getElementById("m").onclick = toggleMic;
     d.getElementById("s").onclick = stopSharing;
+    for (const e of EMOJIS.slice(0, 6)) { const b = d.createElement("button"); b.textContent = e; b.setAttribute("aria-label", "React " + e); b.onclick = () => react(e); d.getElementById("e").append(b); }
   }
   const box = d.getElementById("v");
   const from = sharer();
@@ -462,12 +599,59 @@ document.addEventListener("visibilitychange", () => {
 });
 
 /* ---------- controls ---------- */
-function toggleFull() {
-  if (document.fullscreenElement) return document.exitFullscreen();
-  closePip();                 // the faces are already on the picture here
-  call.requestFullscreen?.().catch(() => toast("This browser blocked full screen. Press the button again."));
+const phone = matchMedia("(max-width: 820px), (max-height: 480px)");
+const isFull = () => call.classList.contains("full");
+// iPhones don't let a page go properly full screen, so there the call covers
+// the whole page instead.
+function setFull(on) {
+  if (on) {
+    closePip();               // the faces are already on the picture here
+    if (document.fullscreenEnabled) return call.requestFullscreen().catch(cover);
+    return cover();
+  }
+  if (document.fullscreenElement) document.exitFullscreen();
+  call.classList.remove("full", "cover");
+  call.style.height = call.style.top = "";
+  openQuick(false);
 }
-document.addEventListener("fullscreenchange", render);
+function cover() { call.classList.add("full", "cover"); render(); }
+const toggleFull = () => { setFull(!isFull()); render(); };
+document.addEventListener("fullscreenchange", () => {
+  const on = document.fullscreenElement === call;
+  call.classList.toggle("full", on);
+  if (!on) openQuick(false);
+  render();
+});
+// Keep the message box above the phone's keyboard.
+window.visualViewport?.addEventListener("resize", () => {
+  if (!call.classList.contains("cover")) return;
+  call.style.height = visualViewport.height + "px";
+  call.style.top = visualViewport.offsetTop + "px";
+});
+
+/* ---------- chat over the video ---------- */
+export function chatLine(person, mine, m) {
+  if (!me.chat || (!isFull() && !$("app").classList.contains("nochat"))) return;   // they can already see the chat
+  const line = h("div", { class: "line" }, avatar(person), h("div", {}, h("strong", {}, mine ? "You" : person.name), m.body ? h("p", {}, m.body) : "", m.file ? h("img", { src: "/f/" + m.file, alt: "Picture" }) : ""));
+  $("lines").append(line);
+  while ($("lines").children.length > 4) $("lines").firstChild.remove();
+  setTimeout(() => line.remove(), 7000);
+}
+const quick = $("quick");
+function openQuick(on) {
+  quick.hidden = !on;
+  call.classList.toggle("quick", on);
+  if (on) quick.querySelector("input").focus();
+}
+quick.querySelector("button").append(icon("send"));
+quick.onsubmit = async (e) => {
+  e.preventDefault();
+  const box = quick.querySelector("input"), text = box.value.trim();
+  if (!text) return openQuick(false), render();
+  box.value = "";
+  try { await hub.ask("say", { chat: me.chat, text }); } catch (err) { box.value = text; toast(err.message); }
+};
+quick.onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); openQuick(false); render(); } };
 $("mic").onclick = toggleMic;
 $("cam").onclick = toggleCam;
 $("share").onclick = () => (me.screen ? stopSharing() : startSharing());
@@ -476,14 +660,27 @@ $("pop").onclick = () => (pip ? closePip() : popOut("manual"));
 $("pop").hidden = !("documentPictureInPicture" in window || document.pictureInPictureEnabled);
 $("size").onclick = () => { call.dataset.faces = { s: "m", m: "l", l: "s" }[call.dataset.faces]; keepInside(); };
 $("full").onclick = toggleFull;
-$("full").hidden = !document.fullscreenEnabled;
 movie.ondblclick = toggleFull;
-$("talk").onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); $("app").classList.toggle("nochat"); render(); };
+$("draw").onclick = () => { ink.setDrawing(!ink.drawing); render(); };
+$("react").onclick = () => { $("emojis").hidden = !$("emojis").hidden; render(); };
+if (phone.matches) call.dataset.faces = "s";
+$("games").onclick = () => { $("callToast").classList.remove("show"); openDock(dock === "games" ? null : "games"); render(); };
+$("crew").onclick = () => { openDock(dock === "people" ? null : "people"); render(); };
+$("talk").onclick = () => { if (isFull()) { openQuick(quick.hidden); return render(); } hidChat = false; $("app").classList.toggle("nochat"); render(); };
+new ResizeObserver(() => {
+  call.classList.toggle("narrow", call.clientWidth < 760);
+  view.classList.toggle("tight", view.clientWidth < 940);
+  keepInside();
+}).observe(view);
 $("leave").onclick = leaveCall;
 export { toggleMic };
 addEventListener("keydown", (e) => {
   if (!me.chat || call.hidden || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   if (e.target.closest("input, textarea, dialog")) return;
+  if (gameKey(e, dock === "games")) return;   // letters belong to the word games
+  if (/^[0-9]$/.test(e.key)) return react(EMOJIS[(Number(e.key) + 9) % 10]);
+  if (e.key === "Escape" && !ink.drawing && call.classList.contains("cover")) return toggleFull();
+  if (e.key === "Escape" && ink.drawing) { ink.setDrawing(false); return render(); }
   ({ m: toggleMic, v: toggleCam, f: toggleFull, p: () => $("pop").click() })[e.key.toLowerCase()]?.();
 });
 
@@ -492,14 +689,14 @@ let idleTimer;
 function wake() {
   call.classList.remove("idle");
   clearTimeout(idleTimer);
-  idleTimer = setTimeout(() => call.classList.add("idle"), 3000);
+  idleTimer = setTimeout(() => { if (!quick.contains(document.activeElement)) call.classList.add("idle"); }, 3000);
 }
 ["pointermove", "pointerdown", "keydown"].forEach((t) => addEventListener(t, wake));
 
 // Drag the faces anywhere over the picture.
 let grab;
 function place(x, y) {
-  const maxX = call.clientWidth - people.offsetWidth, maxY = call.clientHeight - people.offsetHeight;
+  const maxX = view.clientWidth - people.offsetWidth, maxY = view.clientHeight - people.offsetHeight;
   people.style.right = people.style.bottom = "auto";
   people.style.left = Math.max(0, Math.min(x, maxX)) + "px";
   people.style.top = Math.max(0, Math.min(y, maxY)) + "px";

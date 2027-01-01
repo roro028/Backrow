@@ -2,11 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#06120d">
 <title>Back Row</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%23143325'/><path d='M8 22v-7a3 3 0 0 1 6 0v2h4v-2a3 3 0 0 1 6 0v7z' fill='%2384dfa0'/></svg>">
 <link rel="stylesheet" href="style.css">
+<script src="theme.js"></script>
 </head>
 <body>
 <div id="sky" aria-hidden="true"></div>
@@ -33,7 +34,7 @@
 
 <div id="app" hidden>
   <aside id="side" class="glass">
-    <div class="brand">Back Row</div>
+    <div class="brand"><span>Back Row</span><button id="looksBtn" class="round" aria-label="Change theme" title="Change theme"></button></div>
     <button id="newChat" class="pill"></button>
     <nav id="nav" aria-label="Main"></nav>
     <div id="callCard"></div>
@@ -47,16 +48,24 @@
   </section>
 
   <section id="call" data-mode="grid" data-faces="m" aria-label="Call" hidden>
-    <div id="stage"><video id="movie" autoplay playsinline></video></div>
-    <p id="stageNote"></p>
-    <div id="people"></div>
-    <p id="empty"></p>
-    <nav id="bar" aria-label="Call controls">
-      <button id="mic" title="M"></button><button id="cam" title="V"></button><button id="share"></button>
-      <button id="pop" title="P"></button><button id="size"></button><button id="full" title="F"></button>
-      <button id="talk"></button><button id="leave"></button>
-    </nav>
-    <div id="callToast" class="toast" role="status"></div>
+    <div id="view">
+      <div id="stage"><video id="movie" autoplay playsinline></video><canvas id="ink"></canvas></div>
+      <p id="stageNote"></p>
+      <div id="people"></div>
+      <p id="empty"></p>
+      <div id="lines" aria-live="polite"></div>
+      <form id="quick" hidden><input maxlength="500" placeholder="Say something" aria-label="Message" autocomplete="off" enterkeyhint="send"><button class="round go" aria-label="Send"></button></form>
+      <div id="floats" aria-hidden="true"></div>
+      <div id="inkbar" role="toolbar" aria-label="Drawing" hidden></div>
+      <div id="emojis" role="toolbar" aria-label="Reactions" hidden></div>
+      <nav id="bar" aria-label="Call controls">
+        <button id="mic"></button><button id="cam"></button><button id="share"></button><button id="draw"></button>
+        <button id="react"></button><button id="games"></button><button id="crew"></button><button id="talk"></button>
+        <button id="pop"></button><button id="size"></button><button id="full"></button><button id="leave"></button>
+      </nav>
+      <div id="callToast" class="toast" role="status"></div>
+    </div>
+    <section id="dock" class="scroll" hidden></section>
   </section>
 
   <section id="main" class="glass">

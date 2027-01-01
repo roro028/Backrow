@@ -1,7 +1,7 @@
 import { icon, h, avatar } from "./ui.js";
 import * as calls from "./call.js";
 const $ = (id) => document.getElementById(id);
-const small = matchMedia("(max-width: 820px)");
+const small = matchMedia("(max-width: 820px), (max-height: 480px)");
 
 /* ---------- what we know ---------- */
 const S = {
@@ -94,6 +94,7 @@ function receive(m) {
     c.last = m.message;
     threads.get(c.id)?.list.push(m.message);
     stopTyping(c.id, m.message.author);
+    if (c.id === calls.current.chat && m.message.kind === "text") calls.chatLine(person(m.message.author), m.message.author === S.me.id, m.message);
     if (m.message.kind === "text" && m.message.author !== S.me.id) {
       if (!looking(c.id)) c.unread++;
       if (document.hidden || !looking(c.id)) notify(titleOf(c), (c.kind === "group" ? first(person(m.message.author)) + ": " : "") + (m.message.body || "Sent a picture"), c.id);
@@ -639,6 +640,7 @@ function settings() {
   popup("Settings",
     h("div", { class: "row face" }, face, btn(null, "ghost", null, "Change picture", () => file.click()), file),
     h("label", { class: "field" }, "Name", name), h("label", { class: "field" }, "About you", about),
+    h("h3", {}, "Look"), h("div", { class: "row" }, btn(null, "ghost", "paint", "Theme and background", looks)),
     h("h3", {}, "Use another device"), h("p", {}, "Open Back Row there, choose \"I already have an account\" and enter your sign-in code. Anyone with the code can use your account."),
     code, h("div", { class: "row" }, btn(null, "ghost", null, "Show code", () => (code.hidden = !code.hidden)), btn(null, "ghost", null, "Copy code", () => copy(key, "Code copied"))),
     h("h3", {}, "This browser"), h("div", { class: "row" }, note, btn(null, "ghost bad", null, "Sign out", async () => {
@@ -655,6 +657,42 @@ function settings() {
     }))));
 }
 $("meCard").onclick = settings;
+
+/* ---------- appearance ---------- */
+function looks() {
+  const T = window.Theme, file = h("input", { type: "file", accept: "image/*", hidden: true });
+  const paint = () => {
+    const now = T.now(), set = (x) => { T.change(x); paint(); };
+    const on = (x) => (x ? " sel" : ""), at = dlg.scrollTop;
+    popup("Theme",
+      h("h3", {}, "Ready-made themes"),
+      h("div", { class: "thumbs" }, T.PRESETS.map((p) => { const same = p.bg === now.bg && p.mode === now.mode && p.accent === now.accent; return h("button", { type: "button", class: "thumb" + on(same), "aria-pressed": String(same), onclick: () => set({ mode: p.mode, bg: p.bg, accent: p.accent }) }, h("i", { style: `background-image:url(/bg-${p.bg}-s.webp);--c:${p.accent}` }, h("b", { style: `background:${p.mode === "light" ? "rgb(255 255 255 / .8)" : "rgb(8 16 13 / .72)"}` })), p.name); })),
+      h("h3", {}, "Light or dark"),
+      h("div", { class: "seg", role: "group", "aria-label": "Light or dark" }, [["dark", "Dark"], ["light", "Light"], ["auto", "Match device"]].map(([id, name]) => h("button", { type: "button", class: on(now.mode === id).trim(), "aria-pressed": String(now.mode === id), onclick: () => set({ mode: id }) }, name))),
+      h("h3", {}, "Background"),
+      h("div", { class: "thumbs" }, Object.entries(T.NAMES).map(([id, name]) => h("button", { type: "button", class: "thumb" + on(now.bg === id), "aria-pressed": String(now.bg === id), onclick: () => set({ bg: id }) }, h("i", { style: `background-image:url(/bg-${id}-s.webp)` }), name)),
+        h("button", { type: "button", class: "thumb" + on(now.bg === "photo"), "aria-pressed": String(now.bg === "photo"), onclick: () => (T.hasPhoto() && now.bg !== "photo" ? set({ bg: "photo" }) : file.click()) }, h("i", {}, icon("clip")), T.hasPhoto() ? (now.bg === "photo" ? "Change photo" : "Your photo") : "Add a photo")),
+      h("h3", {}, "Accent colour"),
+      h("div", { class: "accents" }, T.ACCENTS.map((c) => h("button", { type: "button", class: "swatch" + on(c === now.accent), style: `--c:${c}`, "aria-label": "Accent " + c, "aria-pressed": String(c === now.accent), onclick: () => set({ accent: c }) })), h("input", { type: "color", value: now.accent, "aria-label": "Pick any colour", onchange: (e) => set({ accent: e.target.value }) })),
+      h("h3", {}, "Glass"),
+      h("label", { class: "vol" }, h("small", {}, "Clear"), h("input", { type: "range", min: "0", max: "95", value: String(Math.round((now.solid || 0) * 100)), "aria-label": "How solid the glass is", onchange: (e) => T.change({ solid: e.target.value / 100 }) }), h("small", {}, "Solid")),
+      h("p", { class: "fine" }, "Saved on this device only."), file,
+      h("div", { class: "row end" }, btn(null, "primary closes", null, "Done", () => dlg.close())));
+    dlg.className = "float looks";
+    dlg.scrollTop = at;
+  };
+  file.onchange = () => tryIt(async () => {
+    if (!file.files[0]) return;
+    const blob = await shrink(file.files[0], 1920);
+    const url = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(blob); });
+    if (!T.photo(url)) throw new Error("That photo is too big to save in this browser. Try another one.");
+    file.value = "";
+    paint();
+  });
+  paint();
+}
+$("looksBtn").append(icon("paint"));
+$("looksBtn").onclick = looks;
 
 let toastTimer;
 function toast(t, ms = 4000) {
@@ -705,7 +743,7 @@ function stopRing() {
 }
 
 calls.setHub({
-  send, ask, person, changed: draw, side: () => S.me && drawSide(),
+  send, ask, person, sure, say: toast, changed: draw, side: () => S.me && drawSide(),
   label: (chat) => { const c = S.chats.get(chat); return c?.kind === "dm" ? (S.online.has(other(c).id) ? `Ringing ${first(other(c))}` : `${first(other(c))} is offline. They can join when they open Back Row.`) : "Waiting for others to join"; },
 });
 connect();
