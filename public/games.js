@@ -1,10 +1,14 @@
 // The games panel. The server runs the rules; this only draws what it sends.
 import { icon, h, avatar, raw } from "./ui.js";
+import { dive, estate, city } from "./bigames.js";
+import * as move from "./motion.js";
 
 export const LIST = [
+  ["dive", "Deep Dive", "Rare answers sink you deeper", 1, "c2"],
   ["trivia", "Trivia", "Ten questions, most right wins", 1, "c1"],
-  ["rather", "Would You Rather", "Pick a side, see who agrees", 1, ""],
+  ["estate", "Landlords", "Buy streets, charge rent", 2, ""],
   ["word", "Five Letters", "Same word for everyone", 1, "c4"],
+  ["rather", "Would You Rather", "Pick a side, see who agrees", 1, ""],
   ["links", "Link Up", "Sort 16 words into four groups", 1, "c2"],
   ["domino", "Domino Fit", "Every area has a rule", 1, "c3"],
   ["cross", "Crossword", "One grid, everyone types", 1, ""],
@@ -20,6 +24,8 @@ const bone = (a, b, r) => `<span class="bone" style="transform:rotate(${r}deg)">
 const letters = ["  A    ", "CACTUS ", "  T    ", "  OTTER", "  R   O", "      W"].flatMap((l, y) => [...l].map((c, x) => c === " " ? "" : `<rect x="${x * 29}" y="${y * 29}" width="27" height="27" rx="5" fill="#fff" stroke="#0003"/><text x="${x * 29 + 13.5}" y="${y * 29 + 19.5}" text-anchor="middle" font-size="16" font-weight="700" fill="#000">${c}</text>`)).join("");
 const discs = ["......", "......", "...y..", ".yr.y.", "yrrry."].flatMap((l, y) => [...l].map((c, x) => `<circle cx="${18 + x * 30}" cy="${18 + y * 30}" r="12" fill="${{ ".": "#0004", y: "#FFD43A", r: "#FF6B5B" }[c]}"/>`)).join("");
 const ART = {
+  dive: '<svg class="art" viewBox="0 0 190 150" width="190" style="stroke:none"><rect width="190" height="150" rx="22" fill="#7fdcff"/><path d="M0 34h190v94a22 22 0 0 1-22 22H22a22 22 0 0 1-22-22z" fill="#1687d8"/><path d="M0 84h190v44a22 22 0 0 1-22 22H22a22 22 0 0 1-22-22z" fill="#08317a"/><path d="M44 0v32M98 0v62M150 0v96" stroke="#fff" stroke-width="2"/><rect x="30" y="30" width="28" height="28" rx="10" fill="#FF9CC9"/><rect x="84" y="60" width="28" height="28" rx="10" fill="#FFD43A"/><rect x="136" y="94" width="28" height="28" rx="10" fill="#8BE8C4"/><path d="M26 112c10-12 28-12 38 0l12-9v20l-12-9c-10 12-28 12-38-2z" fill="#FF9C6B"/></svg>',
+  estate: city.replace('class="e-city"', 'class="art"').replace("xMidYMax slice", "xMidYMid meet"),
   trivia: '<span class="art huge">?</span>',
   rather: '<span class="art sides"><span class="c3">A dragon the size of a cat</span><span class="c4">A cat the size of a dragon</span></span>',
   word: sq(5, [K, W, K, K, W, B, W, K, B, K, B, B, B, B, B], 38),
@@ -41,12 +47,23 @@ const faces = (ids) => h("span", { class: "minis" }, ids.map((i) => h("span", { 
 function say(text) { const n = panel?.el.querySelector(".gamenote"); if (n) n.textContent = text || ""; }
 const act = (a) => { say(""); return panel.ctx.ask({ do: "act", a }).then(() => true, (e) => { say(e.message); return false; }); };
 const begin = (game, opts) => panel.ctx.ask({ do: "start", game, opts }).catch((e) => say(e.message));
+let tally = {};
 function scores(map) {
   const rows = Object.entries(map).sort((x, y) => y[1] - x[1]);
-  return rows.length ? h("ol", { class: "scores" }, rows.map(([id, n]) => h("li", {}, avatar(who(id)), h("span", {}, nameOf(id)), h("strong", {}, String(n))))) : "";
+  if (!rows.length) return "";
+  const won = rows.filter(([id, n]) => n > (tally[id] ?? n)).map(([id]) => id), list = h("ol", { class: "scores" }, rows.map(([id, n]) => h("li", { "data-who": id }, avatar(who(id)), h("span", {}, nameOf(id)), h("strong", {}, String(n)))));
+  tally = { ...map };
+  if (won.length) setTimeout(() => won.forEach((id) => { const li = list.querySelector(`[data-who="${id}"]`); move.bump(li?.querySelector("strong"), 2); move.bump(li?.querySelector(".av"), 1.3); }));
+  return list;
 }
 
-export function gamePanel(el, ctx) { panel = { el, ctx }; ui = null; draw(); }
+const going = () => cur?.id === "estate" ? !!cur.view.e && !cur.view.e.won : cur?.id === "dive" && ["ask", "shown"].includes(cur.view.screen);
+export const isBig = () => cur?.id === "estate" || cur?.id === "dive";
+// A long game ends for everyone, so check before closing one half way.
+export const mayLeave = async (sure = panel?.ctx.sure) => !going() || !sure || sure(`End ${titleOf(cur.id)}?`, "It ends for everyone in the call, and it can't be picked up again.", "End game");
+export const turnNote = (id) => (cur?.id === "estate" && cur.view.waiting === id ? "Your turn in Landlords" : "");
+
+export function gamePanel(el, ctx) { ui?.stop?.(); panel = { el, ctx }; ui = null; draw(); }
 export function closeGame() { ui?.stop?.(); cur = null; ui = null; panel = null; seen = 0; }
 // Returns true when somebody just started a new game.
 export function onGame(game) {
@@ -77,7 +94,8 @@ function head(title, ...buttons) {
   return h("header", { class: "dockhead" }, h("h2", {}, title), ...buttons, h("button", { type: "button", class: "sq", "aria-label": "Hide panel", onclick: () => panel.ctx.close() }, icon("x")));
 }
 function draw() {
-  panel.el.className = "scroll tile" + (cur ? " play " + infoOf(cur.id).color : "");
+  panel.el.className = "scroll tile" + (cur ? (isBig() ? " play night" : " play " + infoOf(cur.id).color) : "");
+  panel.ctx.size?.();
   if (!cur) {
     panel.el.replaceChildren(head("Games"), h("p", { class: "fine" }, "One game at a time for the whole call. Start one and the others can join in from Games."),
       h("div", { class: "gamelist" }, LIST.map(({ id, name, about, min, color }) => h("button", { type: "button", class: "gamecard " + color, disabled: min > 1 && panel.ctx.alone(), onclick: () => begin(id) },
@@ -88,12 +106,24 @@ function draw() {
   if (!ui) {
     ui = MAKE[cur.id]();
     panel.el.replaceChildren(head(titleOf(cur.id)), h("div", { class: "game g-" + cur.id }, ui.root), h("p", { class: "gamenote", role: "status" }),
-      h("div", { class: "row gamefoot" }, b("ghost", "New game", () => begin(cur.id, ui.opts?.())), b("ghost", "All games", () => panel.ctx.ask({ do: "end" }).catch((e) => say(e.message)))));
+      h("div", { class: "row gamefoot" }, isBig() ? "" : b("ghost", "New game", () => begin(cur.id, ui.opts?.())), b("ghost", "All games", async () => { if (await mayLeave()) panel?.ctx.ask({ do: "end" }).catch((e) => say(e.message)); })));
   }
+  const first = !ui.drawn;
+  ui.drawn = true;
   ui.update(cur.view);
+  if (first) { move.slide(panel.el.querySelector(".game"), { y: 40, scale: 0.95 }, { time: 0.55, ease: "back.out(1.3)" }); move.slide(panel.el.querySelectorAll(".gamefoot > *"), { y: 20 }, { each: 0.06, delay: 0.2 }); }
 }
 
 /* ---------- trivia and would you rather ---------- */
+// A new question slides in; once it's shown, the right answer jumps.
+function asked(root, v, key) {
+  const now = v.at + (v.shown ? "s" : ""), opts = root.querySelectorAll(".option");
+  if (now === key) return key;
+  if (!v.shown) { move.slide(root.querySelector(".question"), { y: 24 }); move.slide(opts, { x: 50, scale: 0.94 }, { each: 0.07, delay: 0.08, ease: "back.out(1.5)" }); }
+  else { const right = root.querySelector(".option.right"); move.bump(right || opts, 1.09); move.shake(root.querySelector(".option.wrong")); move.pop(root.querySelectorAll(".option .av"), { each: 0.06 }); move.slide(root.querySelector(".wide"), { y: 24 }, { delay: 0.15, ease: "back.out(1.7)" }); if (right?.classList.contains("mine")) move.confetti(right, 36); }
+  return now;
+}
+function ends(v, first, root) { if (!first) return; move.slide(root.querySelectorAll(".scores li"), { x: -40 }, { each: 0.09, ease: "back.out(1.6)" }); if (Object.keys(v.scores).length) move.confetti(root); }
 function choices(v, options, rightOne) {
   return h("div", { class: "options" }, options.map((o, i) => {
     const pickers = v.picked ? Object.keys(v.picked).filter((p) => v.picked[p] === i) : [];
@@ -103,33 +133,39 @@ function choices(v, options, rightOne) {
 }
 const waiting = (v) => v.shown ? "" : h("div", { class: "row wait" }, v.answered.length ? [faces(v.answered), h("small", {}, v.answered.length === 1 ? "has answered" : "have answered")] : h("small", {}, "Nobody has answered yet"), v.answered.length ? b("ghost push", "Show answer", () => act({ do: "show" })) : "");
 
+const big = () => ({ act, say, who: (id) => who(id ?? panel.ctx.me()), isMe, name: nameOf, popup: panel.ctx.popup, closePopup: panel.ctx.closePopup, sure: panel.ctx.sure });
 const MAKE = {
+  dive: () => dive(big()),
+  estate: () => estate(big()),
   trivia() {
     const root = h("div");
-    let topic = "Mixed";
+    let topic = "Mixed", key = "";
     return { root, opts: () => ({ topic }), update(v) {
       topic = v.topic;
       const chips = h("div", { class: "chips", role: "group", "aria-label": "Topic" }, v.topics.map((t) => b("chip" + (t === v.topic ? " sel" : ""), t, () => begin("trivia", { topic: t }), { "aria-pressed": String(t === v.topic) })));
-      if (v.over) return root.replaceChildren(h("h3", {}, "Final scores"), scores(v.scores) || h("p", {}, "Nobody scored this time."), h("h3", {}, "Play again with"), chips);
+      if (v.over) return void (root.replaceChildren(h("h3", {}, "Final scores"), scores(v.scores) || h("p", {}, "Nobody scored this time."), h("h3", {}, "Play again with"), chips), ends(v, key !== "over" && (key = "over"), root));
       root.replaceChildren(...(v.at === 0 && !v.shown && !v.answered.length ? [chips] : []),
         h("p", { class: "fine" }, `Question ${v.at + 1} of ${v.of}`), h("p", { class: "question" }, v.q), choices(v, v.options, v.right), waiting(v),
         ...(v.shown ? [b("primary wide", v.at + 1 === v.of ? "See final scores" : "Next question", () => act({ do: "next", at: v.at }))] : []), scores(v.scores));
+      key = asked(root, v, key);
     } };
   },
   rather() {
     const root = h("div");
+    let key = "";
     return { root, update(v) {
       root.replaceChildren(h("p", { class: "question" }, "Would you rather"), choices(v, v.options, null), waiting(v), ...(v.shown ? [b("primary wide", "Next one", () => act({ do: "next", at: v.at }))] : []));
+      key = asked(root, v, key);
     } };
   },
 
   /* ---------- five letters ---------- */
   word() {
-    let typed = "", v = null, busy = false;
+    let typed = "", v = null, busy = false, flipping = null;
     const grid = h("div", { class: "wgrid", role: "img" }), keys = h("div", { class: "wkeys" }), others = h("div", { class: "wothers" }), end = h("p", { class: "result" });
     const M = ["no", "near", "yes"], key = h("p", { class: "fine legend" }, h("i", { class: "yes" }), "right spot ", h("i", { class: "near" }), "wrong spot ", h("i", { class: "no" }), "not in the word");
-    const enter = async () => { if (busy || v.done) return; if (typed.length < 5) return say("Enter a five-letter word."); busy = true; const w = typed; if (await act({ do: "guess", w })) { typed = ""; paintIt(); } busy = false; };
-    const press = (k) => { if (!v || v.done) return; say(""); if (k === "Enter") return enter(); if (k === "Backspace") typed = typed.slice(0, -1); else if (/^[a-z]$/i.test(k) && typed.length < 5) typed += k.toLowerCase(); paintIt(); };
+    const enter = async () => { if (busy || v.done) return; if (typed.length < 5) return say("Enter a five-letter word."); busy = true; const w = typed; if (await act({ do: "guess", w })) { typed = ""; if (!flipping) paintIt(); } else move.shake([...grid.children].slice(v.rows.length * 5, v.rows.length * 5 + 5)); busy = false; };
+    const press = (k) => { if (!v || v.done) return; say(""); if (k === "Enter") return enter(); if (k === "Backspace") typed = typed.slice(0, -1); else if (/^[a-z]$/i.test(k) && typed.length < 5) typed += k.toLowerCase(); if (flipping) [...typed.padEnd(5)].forEach((c, i) => { const x = grid.children[v.rows.length * 5 + i]; if (x) { x.textContent = c.trim(); x.className = c.trim() ? "typing" : ""; } }); else paintIt(); if (/^[a-z]$/i.test(k)) move.bump(grid.children[v.rows.length * 5 + typed.length - 1], 1.25); };
     function paintIt() {
       const rows = [...v.rows.map((r) => [...r.w].map((c, i) => [c, M[r.m[i]]]))];
       if (!v.done && rows.length < 6) rows.push([...typed.padEnd(5)].map((c) => [c.trim(), c.trim() ? "typing" : ""]));
@@ -140,8 +176,18 @@ const MAKE = {
       for (const r of v.rows) [...r.w].forEach((c, i) => (best[c] = Math.max(best[c] ?? -1, r.m[i])));
       keys.replaceChildren(...["qwertyuiop", "asdfghjkl", "+zxcvbnm-"].map((l) => h("div", {}, [...l].map((c) => c === "+" ? b("big", "Enter", () => press("Enter")) : c === "-" ? b("big", "⌫", () => press("Backspace"), { "aria-label": "Delete" }) : b(best[c] != null ? M[best[c]] : "", c, () => press(c))))));
     }
-    return { root: h("div", {}, grid, key, end, keys, others), update(nv) {
-      v = nv; paintIt();
+    // Turn the new row over one letter at a time, showing its colours as it goes.
+    function reveal(row) {
+      if (move.calm() || document.hidden) return;
+      const el = [...grid.children].slice(row * 5, row * 5 + 5), cls = el.map((x) => x.className), marks = [...keys.querySelectorAll("button")].map((x) => [x, x.className]);
+      el.forEach((x) => (x.className = "typing")); marks.forEach(([x]) => x.classList.remove("yes", "near", "no"));
+      const tl = (flipping = move.g.timeline({ onComplete: () => { flipping = null; marks.forEach(([x, c]) => (x.className = c)); if (v.done) { if (v.won) { move.wave(el); move.confetti(grid); } move.slide(end, { y: 14 }); } } }));
+      el.forEach((x, i) => tl.to(x, { rotationX: 90, duration: 0.17, ease: "power2.in" }, i * 0.17).add(() => (x.className = cls[i])).to(x, { rotationX: 0, duration: 0.3, ease: "back.out(2)", clearProps: "transform" }));
+    }
+    return { root: h("div", {}, grid, key, end, keys, others), stop: () => flipping?.kill(), update(nv) {
+      const more = v && nv.rows.length === v.rows.length + 1; if (more) typed = ""; const friends = v && v.others.flatMap((o) => o.rows).length;
+      if (flipping && !more) { flipping.progress(1); flipping = null; }
+      v = nv; paintIt(); if (more) reveal(v.rows.length - 1); if (v.others.flatMap((o) => o.rows).length > friends) setTimeout(() => move.bump(others.children, 1.08));
       keys.hidden = v.done;
       end.replaceChildren(...(v.done ? [v.won ? "You got it in " + v.rows.length + ". " : "The word was ", h("strong", {}, v.word.toUpperCase()), v.all ? "" : ". Waiting for the others."] : []));
       others.replaceChildren(...v.others.map((o) => h("div", {}, h("small", {}, nameOf(o.id) + (o.done ? " (done)" : "")), h("div", { class: "wmini" }, o.rows.flat().map((m) => h("i", { class: M[m] }))))));
@@ -152,15 +198,23 @@ const MAKE = {
   links() {
     let chosen = new Set(), v = null;
     const root = h("div");
-    function paintIt() {
+    const spots = () => [...root.querySelectorAll(".tileword")].map((el) => [el.textContent, el]);
+    function paintIt(tapped) {
       const go = b("primary", "Submit", async () => { if (await act({ do: "guess", w: [...chosen] })) chosen.clear(); paintIt(); }, { disabled: chosen.size !== 4 });
       root.replaceChildren(
         ...v.solved.map((g) => h("div", { class: "group t" + g.i }, h("strong", {}, g.name), h("span", {}, g.words.join(", ")), g.by ? h("small", {}, "Found by " + nameOf(g.by).replace("You", "you")) : "")),
-        h("div", { class: "tiles" }, v.words.map((w) => b("tileword" + (chosen.has(w) ? " sel" : "") + (w.length > 8 ? " long" : ""), w, () => { if (chosen.has(w)) chosen.delete(w); else if (chosen.size < 4) chosen.add(w); paintIt(); }, { "aria-pressed": String(chosen.has(w)) }))),
+        h("div", { class: "tiles" }, v.words.map((w) => b("tileword" + (chosen.has(w) ? " sel" : "") + (w.length > 8 ? " long" : ""), w, () => { if (chosen.has(w)) chosen.delete(w); else if (chosen.size < 4) chosen.add(w); paintIt(w); }, { "aria-pressed": String(chosen.has(w)) }))),
         v.won ? h("p", { class: "result" }, "Solved! Nice teamwork.") : v.lost ? h("p", { class: "result" }, "Out of tries. Those were the groups.") :
           h("div", {}, h("p", { class: "fine" }, (v.note ? v.note + ". " : "") + `${v.left} ${v.left === 1 ? "mistake" : "mistakes"} left for the team`), h("div", { class: "row" }, b("ghost", "Shuffle", () => act({ do: "mix" })), b("ghost", "Clear", () => { chosen.clear(); paintIt(); }), go)));
+      if (tapped) move.bump(spots().find(([w]) => w === tapped)?.[1], 0.86);
     }
-    return { root, update(nv) { v = nv; chosen = new Set([...chosen].filter((w) => v.words.includes(w))); paintIt(); } };
+    return { root, update(nv) {
+      const old = v, tried = [...chosen]; v = nv; chosen = new Set([...chosen].filter((w) => v.words.includes(w)));
+      if (!old) { paintIt(); return move.pop(spots().map(([, el]) => el), { from: 0.5, each: 0.025 }); }
+      move.flip(spots, () => paintIt(), { flat: true });
+      if (v.solved.length > old.solved.length) { move.slide([...root.querySelectorAll(".group")].slice(old.solved.length), { y: 60, scale: 0.7 }, { each: 0.12, ease: "back.out(1.6)", time: 0.6 }); if (v.won) { move.confetti(root); move.wave(root.querySelectorAll(".group"), { each: 0.1, delay: 0.4 }); } }
+      else if (v.left < old.left) move.shake(spots().filter(([w]) => !tried.length || tried.includes(w)).map(([, el]) => el));
+    } };
   },
 
   /* ---------- domino fit ---------- */
@@ -188,13 +242,13 @@ const MAKE = {
         style: `grid-row:${Math.min(r, r + dr) + 1}/span ${dr ? 2 : 1};grid-column:${Math.min(c, c + dc) + 1}/span ${dc ? 2 : 1}` }, half(v.tiles[i][0]), half(v.tiles[i][1]));
       return el;
     };
-    const turn = () => { d = (d + 1) % 4; paintTray(); };
+    const turn = () => { d = (d + 1) % 4; paintTray(); const s = tray.querySelector(".sel"); if (s && !move.calm()) move.g.fromTo(s, { rotation: -90 }, { rotation: 0, duration: 0.35, ease: "back.out(1.8)", clearProps: "transform" }); };
     function paintTray() {
       const left = v.tiles.map((_, i) => i).filter((i) => !v.put[i]);
       tray.replaceChildren(...left.map((i) => h("button", { type: "button", class: "domino d" + (sel === i ? d : 0) + (sel === i ? " sel" : ""), "aria-label": `Domino ${v.tiles[i].join(" and ")}`, "aria-pressed": String(sel === i), onclick: () => { if (sel === i) turn(); else { sel = i; paintTray(); } } }, half(v.tiles[i][0]), half(v.tiles[i][1]))));
     }
     return { root: h("div", {}, levels, board, tray, foot), opts: () => ({ level: v?.level }), update(nv) {
-      v = nv; shape = new Set(v.areas.flatMap((a) => a.cells));
+      const old = v; v = nv; shape = new Set(v.areas.flatMap((a) => a.cells));
       if (sel != null && v.put[sel]) sel = null;
       levels.replaceChildren(...["Easy", "Medium", "Hard"].map((l) => b("chip" + (l === v.level ? " sel" : ""), l, () => begin("domino", { level: l }), { "aria-pressed": String(l === v.level) })));
       const rs = [...shape].map((x) => Math.floor(x / v.cols)), cs = [...shape].map((x) => x % v.cols);
@@ -213,8 +267,11 @@ const MAKE = {
         }
       });
       board.onpointerleave = () => board.querySelector(".ghost")?.remove();
-      board.replaceChildren(...kids, ...Object.entries(v.put).map(([i, q]) => put(q, +i)));
+      const good = board.querySelectorAll(".rule.good").length, laid = Object.entries(v.put).map(([i, q]) => [i, put(q, +i)]);
+      board.replaceChildren(...kids, ...laid.map(([, el]) => el));
       paintTray();
+      if (!old || old.level !== v.level) { move.pop(board.querySelectorAll(".cell"), { from: 0.3, each: 0.02, time: 0.4 }); move.pop(tray.children, { each: 0.05, delay: 0.2 }); }
+      else { const set = laid.filter(([i]) => String(old.put[i]) !== String(v.put[i])).map(([, el]) => el); move.slide(set, { y: -46, scale: 1.3 }, { time: 0.42, ease: "bounce.out" }); if (board.querySelectorAll(".rule.good").length > good) move.bump(board.querySelectorAll(".rule.good"), 1.5); if (v.won && !old.won) { move.wave(laid.map(([, el]) => el), { delay: 0.3 }); move.confetti(board); } }
       foot.replaceChildren(v.won ? h("p", { class: "result" }, v.hints ? `Solved with ${v.hints} ${v.hints === 1 ? "hint" : "hints"}.` : "Solved without hints!") :
         h("div", {}, h("p", { class: "fine" }, "Tap a domino, then a square. Tap it again or press R to turn it. = means all the same, ≠ means all different, and a number is the total."), h("div", { class: "row" }, b("ghost", "Turn", turn, { disabled: false }), b("ghost", "Hint", () => act({ do: "hint" })), b("ghost", "Start over", () => act({ do: "clear" })))));
     }, key(e) { if (e.key.toLowerCase() !== "r") return false; turn(); } };
@@ -232,7 +289,7 @@ const MAKE = {
     const step = (n) => { const l = cellsOf(now()), i = l.indexOf(at) + n; if (l[i] != null) { at = l[i]; mark(); } };
     // Keep showing what was just typed until the server has it.
     const save = (cell, ch) => { saving.set(cell, ch); act({ do: "type", cell, ch }).then(() => saving.get(cell) === ch && saving.delete(cell)); };
-    const type = (ch) => { const x = at; v.in[x] = ch; cells.get(x).lastChild.textContent = ch; save(x, ch); step(1); };
+    const type = (ch) => { const x = at; v.in[x] = ch; cells.get(x).lastChild.textContent = ch; move.bump(cells.get(x).lastChild, 1.9); save(x, ch); step(1); };
     const rub = () => { if (!v.in[at]) step(-1); delete v.in[at]; cells.get(at).lastChild.textContent = ""; save(at, ""); };
     input.oninput = () => { const ch = input.value.slice(-1).toUpperCase(); input.value = ""; if (/[A-Z]/.test(ch)) type(ch); };
     const key = (e) => {
@@ -254,7 +311,7 @@ const MAKE = {
       input.setAttribute("aria-label", `${w.n} ${w.d ? "down" : "across"}, ${w.clue}, letter ${cellsOf(w).indexOf(at) + 1} of ${w.len}`);
     }
     return { root: h("div", {}, h("div", { class: "xwrap" }, grid, input), clue, foot, lists), update(nv) {
-      v = nv;
+      const old = v, fresh = !made; v = nv;
       saving.forEach((ch, x) => { if (ch) v.in[x] = ch; else delete v.in[x]; });
       if (!made) {
         made = true;
@@ -269,6 +326,8 @@ const MAKE = {
         at = cellsOf(v.words[0])[0]; down = v.words[0].d;
       }
       cells.forEach((el, x) => { el.lastChild.textContent = v.in[x] || ""; el.classList.toggle("bad", v.bad.includes(x)); el.classList.toggle("help", v.help.includes(x)); });
+      if (fresh) move.pop([...cells.values()], { from: 0, each: 0.012, time: 0.35 });
+      else { if (v.bad.length && String(old.bad) !== String(v.bad)) move.shake(v.bad.map((x) => cells.get(x))); move.bump(v.help.filter((x) => !old.help.includes(x)).map((x) => cells.get(x)), 1.4); if (v.won && !old.won) { move.wave([...cells.values()], { each: 0.02, up: -8 }); move.confetti(grid); } }
       mark();
       foot.replaceChildren(v.won ? h("p", { class: "result" }, "Finished! Every word is right.") : h("div", { class: "row" }, b("ghost", "Check", async () => { if (await act({ do: "check" })) setTimeout(() => say(cur?.view.bad?.length ? `${cur.view.bad.length} wrong so far` : "No mistakes so far"), 60); }), b("ghost", "Reveal letter", () => act({ do: "reveal", cell: at }))));
     }, key: (e) => (key(e) === false ? /^[a-z]$/i.test(e.key) : (input.focus({ preventScroll: true }), true)) };
@@ -293,7 +352,7 @@ const MAKE = {
     const paintTools = () => tools.replaceChildren(...SK.map((col, i) => h("button", { type: "button", class: "swatch" + (c === i ? " sel" : ""), style: `--c:${col}`, title: NAMES[i], "aria-label": NAMES[i], "aria-pressed": String(c === i), onclick: () => { c = i; paintTools(); } }, i === 5 ? "✕" : "")),
       b("ghost", w ? "Thick" : "Thin", () => { w = 1 - w; paintTools(); }), b("ghost", "Clear", () => { sketchInk = []; redraw(); act({ do: "ink", ink: { clear: 1 } }); }));
     return { root: h("div", {}, top, canvas, tools, form, tail, log), ink: redraw, stop: () => clearInterval(tick), update(nv) {
-      v = nv;
+      const old = v; v = nv;
       const mine = isMe(v.drawer), got = v.got.includes(panel.ctx.me());
       top.replaceChildren(h("span", { class: "grow" }, v.shown ? ["The word was ", h("strong", {}, v.word)] : mine ? ["Draw ", h("strong", {}, v.word)] : got ? ["You got it: ", h("strong", {}, v.word)] : [`${nameOf(v.drawer)} is drawing `, h("span", { class: "blanks", "aria-label": `${v.blanks.replace(/ /g, "").length} letters` }, v.blanks)]), v.shown ? "" : clock);
       tools.hidden = !mine || v.shown; form.hidden = mine || v.shown || got;
@@ -301,12 +360,15 @@ const MAKE = {
       paintTools(); redraw();
       tail.replaceChildren(v.shown ? b("primary wide", "Next drawing", () => act({ do: "next", turn: v.turn })) : mine ? b("ghost", "Skip this word", () => act({ do: "skip" })) : "", scores(v.scores));
       log.replaceChildren(...v.log.slice(-8).reverse().map((l) => h("p", { class: l.ok ? "ok" : "" }, h("strong", {}, nameOf(l.by) + " "), l.ok ? "guessed it" : l.w)));
+      if (!old || old.turn !== v.turn) { move.slide(top, { y: -20 }); move.slide(canvas, { scale: 0.92 }, { ease: "back.out(1.5)" }); }
+      else { if (v.log.length !== old.log.length) move.slide(log.firstChild, { x: -24 }, { time: 0.35 }); if (got && !old.got.includes(panel.ctx.me())) move.confetti(canvas, 45); if (v.shown && !old.shown) move.bump(top, 1.08); }
     } };
   },
 
   /* ---------- four in a row ---------- */
   four() {
     const root = h("div");
+    let old = null;
     return { root, update(v) {
       const mySeat = v.seats.indexOf(panel.ctx.me()), over = v.line || v.full, empty = v.seats.some((s) => !s);
       const text = v.line ? (v.seats[v.turn] ? `${nameOf(v.seats[v.turn])} ${isMe(v.seats[v.turn]) ? "win" : "wins"}!` : "Round over") : v.full ? "It's a draw." : empty ? "Waiting for a second player." : mySeat === v.turn ? "Your turn" : `${nameOf(v.seats[v.turn])} to play`;
@@ -315,6 +377,11 @@ const MAKE = {
         h("div", { class: "fgrid" }, Array.from({ length: 7 }, (_, c) => h("button", { type: "button", class: "col", "aria-label": `Drop in column ${c + 1}`, disabled: !!over || mySeat !== v.turn || empty, onclick: () => act({ do: "drop", c }) },
           Array.from({ length: 6 }, (_, r) => { const x = r * 7 + c, d = v.grid[x]; return h("i", { class: "disc" + (d === null ? "" : " p" + d) + (v.line?.includes(x) ? " win" : "") + (v.last === x ? " last" : "") }); })))),
         h("div", { class: "row" }, over ? b("primary", "Play again", () => act({ do: "again" })) : "", empty && mySeat < 0 ? b("primary", "Take the seat", () => act({ do: "sit" })) : ""));
+      const last = root.querySelector(".disc.last"), full = (s) => s.grid.filter((d) => d !== null).length;
+      if (!old) move.pop(root.querySelectorAll(".fgrid .disc"), { from: 0, each: 0.012, time: 0.35 });
+      else if (last && full(v) > full(old)) { move.drop(last, -(last.offsetTop + last.offsetHeight), { time: 0.35 + Math.floor(v.last / 7) * 0.07 }); if (v.line && !old.line) { move.wave(root.querySelectorAll(".win"), { delay: 0.7, each: 0.1, up: -12 }); setTimeout(() => move.confetti(root.querySelector(".fgrid")), move.calm() ? 0 : 700); } }
+      if (!old || old.turn !== v.turn) move.bump(root.querySelector(".seat.turn"), 1.07);
+      old = v;
     } };
   },
 };

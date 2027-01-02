@@ -44,8 +44,18 @@ Open http://localhost:3000. Data is kept in `backrow.db` in this folder.
   (Control, Command and F on a Mac).
 - **Draw:** appears while someone shares a tab or window. Everyone watching in
   Back Row sees the drawings; they are not drawn on the real screen.
-- **Games:** one game at a time per call. Add your own questions and puzzles
-  in `games/content.js`.
+- **Movement:** all of it is in `public/motion.js` and uses GSAP, which is kept
+  in `public/gsap.min.js` (free to use, see https://gsap.com/standard-license).
+  Turn it down under Themes, Movement. It also stays off for anyone whose
+  device asks for less motion.
+- **Games:** ten of them, one at a time per call. Add your own questions and
+  puzzles in `games/content.js`.
+- **Deep Dive:** name one answer in 25 seconds; rarer answers sink you deeper.
+  Questions and their answers, from obvious to rare, are in `games/dive.js`.
+- **Landlords:** the full buy, rent and build board game for two to six people,
+  with no limit or 60 or 90 minutes. Change street names, prices and cards at
+  the top of `public/estate.js`. If someone leaves the call, the computer plays
+  for them until they're back. Restarting the server ends a game in progress.
 - **People:** a volume slider for each person and for the movie. The host (who
   started the call) can mute, stop a share, remove someone or pass on the role.
 

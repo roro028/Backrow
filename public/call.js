@@ -1,7 +1,8 @@
 // Everything about being in a call: cameras, movie sharing, pop-out faces.
 import { icon, h, avatar } from "./ui.js";
 import * as ink from "./ink.js";
-import { gamePanel, onGame, onGameInk, gameKey, closeGame } from "./games.js";
+import * as move from "./motion.js";
+import { gamePanel, onGame, onGameInk, gameKey, closeGame, isBig, mayLeave, turnNote, LIST } from "./games.js";
 const $ = (id) => document.getElementById(id);
 const call = $("call"), view = $("view"), people = $("people"), movie = $("movie");
 
@@ -16,13 +17,7 @@ export const current = me;
 const nameOf = (user) => hub.person(user).name;
 const signal = (to, data) => hub.send({ t: "signal", pid: me.pid, to, data });
 
-let toastTimer;
-function toast(text, ms = 4500) {
-  $("callToast").textContent = text;
-  $("callToast").classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $("callToast").classList.remove("show"), ms);
-}
+const toast = (text, ms = 4500) => move.note($("callToast"), text, ms);
 
 /* ---------- joining and leaving ---------- */
 const MIC = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
@@ -109,7 +104,9 @@ export function onRoom(msg) {
   else if (msg.kind === "cast") return onCast(msg);
   else if (msg.kind === "ink") return onGameInk(msg.ink);
   else if (msg.kind === "game") {
-    const fresh = onGame(msg.game);
+    const fresh = onGame(msg.game), turn = turnNote(hub.person().id);
+    if (turn && turn !== toldTurn && dock !== "games") toast(turn, 6000);
+    toldTurn = turn;
     if (fresh && dock !== "games") {
       if (msg.game.by === hub.person().id) openDock("games");
       else toast(`${nameOf(msg.game.by)} started a game. Press Games to play.`, 7000);
@@ -359,19 +356,33 @@ function faces() {
   }));
 }
 function button(id, name, label, cls = "") {
-  const b = $(id);
+  const b = $(id), changed = b.title && b.title !== label || (b.className !== cls && b.title);
   b.className = cls;
   b.title = label;
   b.setAttribute("aria-label", label);
   b.replaceChildren(icon(name), h("span", {}, label));
+  if (changed) move.bump(b.firstChild, 0.4);
+}
+const tileEls = () => [...tiles];
+// Faces glide to their new places whenever the layout changes.
+const shift = (fn) => move.flip(tileEls, fn);
+export function enter() {
+  move.pop([...tiles.values()], { from: 0.6, each: 0.08, time: 0.6 });
+  move.slide($("bar").children, { y: 50 }, { each: 0.03, delay: 0.12, ease: "back.out(1.6)" });
+  if (!$("app").classList.contains("nochat")) move.slide($("chat"), { x: 60 }, { delay: 0.1 });
 }
 
 export function render() {
   if (!me.chat) return;
+  const mode = call.dataset.mode;
+  shift(paint);
+  if (call.dataset.mode === "watch" && mode !== "watch") { move.slide($("stage"), { scale: 0.86, y: 30 }, { time: 0.7, ease: "back.out(1.2)" }); move.pop($("draw"), { delay: 0.2 }); }
+}
+function paint() {
   const mineFace = { id: me.pid, me: true, user: hub.person().id, name: "You", stream: me.cam, camOn: me.camOn, note: me.micOn ? "" : " (muted)" };
   const list = [...faces(), mineFace];
   const ids = new Set(list.map((f) => f.id));
-  for (const [id, el] of tiles) if (!ids.has(id)) { el.remove(); tiles.delete(id); }
+  for (const [id, el] of tiles) if (!ids.has(id)) { move.ghost(el, { scale: 0.5 }, 0.3); el.remove(); tiles.delete(id); }
   for (const f of list) {
     const el = tile(f.id), video = el.querySelector("video");
     el.className = "tile" + (f.me ? " me" : "") + (f.camOn ? "" : " camoff");
@@ -422,7 +433,6 @@ export function render() {
 
 /* ---------- reactions ---------- */
 const EMOJIS = ["❤️", "😂", "😮", "😭", "🔥", "👏", "👍", "🍿", "💀", "🎉"];
-const calm = matchMedia("(prefers-reduced-motion: reduce)");
 function float(box, doc, emoji, name) {
   const el = doc.createElement("div");
   el.className = "floaty";
@@ -433,10 +443,14 @@ function float(box, doc, emoji, name) {
   n.textContent = name;
   el.append(e, n);
   box.append(el);
-  setTimeout(() => el.remove(), calm.matches ? 1800 : 3600);
+  // The pop-out window keeps its own plain version: it must move while this tab sleeps.
+  if (doc === document && move.emoji(el)) return;
+  setTimeout(() => el.remove(), move.calm() ? 1800 : 3600);
   while (box.children.length > 40) box.firstChild.remove();
 }
-function showReaction(emoji, name) {
+function showReaction(emoji, name, user = hub.person().id) {
+  const pid = user === hub.person().id ? me.pid : [...peers.values()].find((p) => p.user === user)?.id, face = tiles.get(pid);
+  if (face && !face.glide?.isActive()) move.bump(face, 1.06);
   float($("floats"), document, emoji, name);
   const p = pip?.document.getElementById("floats");
   if (p) float(p, pip.document, emoji, name);
@@ -450,7 +464,7 @@ $("emojis").replaceChildren(...EMOJIS.map((e, i) => h("button", { type: "button"
 let drewOn = 0;
 function onCast({ from, user, data }) {
   if (!data || typeof data !== "object") return;
-  if (data.k === "emoji") return EMOJIS[data.e] && showReaction(EMOJIS[data.e], nameOf(user).split(" ")[0]);
+  if (data.k === "emoji") return EMOJIS[data.e] && showReaction(EMOJIS[data.e], nameOf(user).split(" ")[0], user);
   ink.onInk(from, nameOf(user), data);
   // The person sharing is usually off in another tab and can't see the drawing.
   if (me.screen && data.k === "ink" && Date.now() - drewOn > 30000) toast(`${nameOf(user)} is drawing on your screen`);
@@ -459,8 +473,9 @@ function onCast({ from, user, data }) {
 ink.setInkHub({ cast, changed: () => render() });
 
 /* ---------- starting a game from outside the call ---------- */
-let waitingGame = null;
-export function play(id) {
+let waitingGame = null, toldTurn = "";
+export async function play(id) {
+  if (!(await mayLeave(hub.sure))) return;
   openDock("games");
   render();
   waitingGame = id;
@@ -468,7 +483,7 @@ export function play(id) {
   if (waitingGame) toast("The game starts when someone joins", 6000);
 }
 function startWaiting() {
-  if (!waitingGame || (!peers.size && ["sketch", "four"].includes(waitingGame))) return;
+  if (!waitingGame || (!peers.size && LIST.find((g) => g.id === waitingGame)?.min > 1)) return;
   const game = waitingGame;
   waitingGame = null;
   hub.ask("game", { pid: me.pid, do: "start", game }).catch((e) => toast(e.message));
@@ -488,6 +503,12 @@ function setVolume(who, v) {
 /* ---------- side panel: people and games ---------- */
 let dock = null, crewSig = "";
 let hidChat = false;
+// The two board-sized games take most of the room, with the faces beside them.
+function sizeDock() {
+  const big = dock === "games" && isBig(), app = $("app").classList;
+  call.classList.toggle("boards", big);
+  if (big && !app.contains("nochat") && !phone.matches) { app.add("nochat"); hidChat = true; }
+}
 function openDock(what) {
   // Games need room: tuck the chat away while the panel is open on smaller screens.
   const app = $("app").classList;
@@ -498,7 +519,9 @@ function openDock(what) {
   $("dock").hidden = !what;
   $("dock").className = "scroll tile";
   $("dock").replaceChildren();
-  if (what === "games") gamePanel($("dock"), { ask: (body) => hub.ask("game", { ...body, pid: me.pid }), me: () => hub.person().id, person: hub.person, close: () => { openDock(null); render(); }, alone: () => !peers.size, toast });
+  if (what === "games") gamePanel($("dock"), { ask: (body) => hub.ask("game", { ...body, pid: me.pid }), me: () => hub.person().id, person: hub.person, popup: hub.popup, closePopup: hub.closePopup, sure: hub.sure, size: sizeDock, close: () => shift(() => { openDock(null); render(); }), alone: () => !peers.size, toast });
+  sizeDock();
+  if (what) { move.slide($("dock"), { x: 70, scale: 0.97 }, { time: 0.5, ease: "back.out(1.2)" }); move.pop($("dock").querySelectorAll(".gamecard"), { from: 0.7, each: 0.035, delay: 0.1 }); }
 }
 const hostDo = (what, who) => hub.ask("host", { pid: me.pid, what, who }).catch((e) => toast(e.message));
 function slider(who, label, name) {
@@ -514,7 +537,7 @@ function crewPanel() {
   const row = (id, name, micOn, ...rest) => h("div", { class: "crew" }, h("div", { class: "row" }, avatar(hub.person(id)), h("span", { class: "who" }, h("strong", {}, name), h("small", {}, [me.host === id && "Host", !micOn && "Muted"].filter(Boolean).join(", ") || "In the call"))), ...rest);
   const small = (name, label, onclick, cls = "") => h("button", { type: "button", class: "ghost " + cls, onclick }, icon(name), h("span", {}, label));
   $("dock").replaceChildren(
-    h("header", { class: "dockhead" }, h("h2", {}, "People"), h("button", { type: "button", class: "sq", "aria-label": "Close", onclick: () => { openDock(null); render(); } }, icon("x"))),
+    h("header", { class: "dockhead" }, h("h2", {}, "People"), h("button", { type: "button", class: "sq", "aria-label": "Close", onclick: () => shift(() => { openDock(null); render(); }) }, icon("x"))),
     ...(from ? [h("h3", {}, "Movie sound"), slider("movie", "Movie volume", "film")] : []),
     h("h3", {}, "In this call"),
     row(mine, "You", me.micOn),
@@ -650,13 +673,12 @@ function setFull(on) {
   call.style.height = call.style.top = "";
   openQuick(false);
 }
-function cover() { call.classList.add("full", "cover"); render(); }
-const toggleFull = () => { setFull(!isFull()); render(); };
+function cover() { shift(() => { call.classList.add("full", "cover"); render(); }); move.slide($("bar").children, { y: 40 }, { each: 0.025 }); }
+const toggleFull = () => shift(() => { setFull(!isFull()); render(); });
 document.addEventListener("fullscreenchange", () => {
   const on = document.fullscreenElement === call;
-  call.classList.toggle("full", on);
-  if (!on) openQuick(false);
-  render();
+  shift(() => { call.classList.toggle("full", on); if (!on) openQuick(false); render(); });
+  move.slide($("bar").children, { y: 40 }, { each: 0.025 });
 });
 // Keep the message box above the phone's keyboard.
 window.visualViewport?.addEventListener("resize", () => {
@@ -670,6 +692,7 @@ export function chatLine(person, mine, m) {
   if (!me.chat || (!isFull() && !$("app").classList.contains("nochat"))) return;   // they can already see the chat
   const line = h("div", { class: "line" }, avatar(person), h("div", {}, h("strong", {}, mine ? "You" : person.name), m.body ? h("p", {}, m.body) : "", m.file ? h("img", { src: "/f/" + m.file, alt: "Picture" }) : ""));
   $("lines").append(line);
+  move.slide(line, { x: -40, scale: 0.7 }, { ease: "back.out(1.7)" });
   while ($("lines").children.length > 4) $("lines").firstChild.remove();
   setTimeout(() => line.remove(), 7000);
 }
@@ -677,7 +700,7 @@ const quick = $("quick");
 function openQuick(on) {
   quick.hidden = !on;
   call.classList.toggle("quick", on);
-  if (on) quick.querySelector("input").focus();
+  if (on) { quick.querySelector("input").focus(); move.lift(quick); }
 }
 quick.querySelector("button").append(icon("send"));
 quick.onsubmit = async (e) => {
@@ -694,15 +717,15 @@ $("share").onclick = () => (me.screen ? stopSharing() : phone.matches ? startSha
 $("share").hidden = !navigator.mediaDevices?.getDisplayMedia;
 $("pop").onclick = () => (pip ? closePip() : popOut("manual"));
 $("pop").hidden = !("documentPictureInPicture" in window || document.pictureInPictureEnabled);
-$("size").onclick = () => { call.dataset.faces = { s: "m", m: "l", l: "s" }[call.dataset.faces]; keepInside(); };
+$("size").onclick = () => { call.dataset.faces = { s: "m", m: "l", l: "s" }[call.dataset.faces]; keepInside(); move.bump(people, 0.94); };
 $("full").onclick = toggleFull;
 movie.ondblclick = toggleFull;
-$("draw").onclick = () => { ink.setDrawing(!ink.drawing); render(); };
-$("react").onclick = () => { $("emojis").hidden = !$("emojis").hidden; render(); };
+$("draw").onclick = () => { ink.setDrawing(!ink.drawing); render(); if (ink.drawing) move.slide($("inkbar").children, { y: -40 }, { each: 0.03, ease: "back.out(1.7)" }); };
+$("react").onclick = () => { $("emojis").hidden = !$("emojis").hidden; render(); if (!$("emojis").hidden) move.pop($("emojis").children, { from: 0, each: 0.025 }); };
 if (phone.matches) call.dataset.faces = "s";
-$("games").onclick = () => { $("callToast").classList.remove("show"); openDock(dock === "games" ? null : "games"); render(); };
-$("crew").onclick = () => { openDock(dock === "people" ? null : "people"); render(); };
-$("talk").onclick = () => { if (isFull()) { openQuick(quick.hidden); return render(); } hidChat = false; $("app").classList.toggle("nochat"); render(); };
+$("games").onclick = () => { move.hush($("callToast")); shift(() => { openDock(dock === "games" ? null : "games"); render(); }); };
+$("crew").onclick = () => { shift(() => { openDock(dock === "people" ? null : "people"); render(); }); move.slide($("dock").querySelectorAll(".crew"), { y: 24 }, { each: 0.06, delay: 0.1 }); };
+$("talk").onclick = () => { if (isFull()) { openQuick(quick.hidden); return render(); } hidChat = false; shift(() => { $("app").classList.toggle("nochat"); render(); }); if (!$("app").classList.contains("nochat")) move.slide($("chat"), { x: 60 }); };
 new ResizeObserver(() => {
   call.classList.toggle("narrow", call.clientWidth < 760);
   view.classList.toggle("tight", view.clientWidth < 940);

@@ -1,6 +1,7 @@
 import { icon, h, avatar, raw } from "./ui.js";
 import { LIST as GAMES, art } from "./games.js";
 import * as calls from "./call.js";
+import * as move from "./motion.js";
 const $ = (id) => document.getElementById(id);
 const small = matchMedia("(max-width: 820px), (max-height: 480px)");
 
@@ -63,7 +64,7 @@ async function signIn() {
   const again = !!S.me;
   threads.clear();           // anything could have happened while we were away
   setState(state);
-  $("welcome").hidden = true;
+  move.goodbyeWelcome($("welcome"));
   $("app").hidden = false;
   if (again) { calls.rejoin(); if (S.chat) loadThread(S.chat); }
   await useInvite();
@@ -133,8 +134,10 @@ const looking = (chat) => S.chat === chat && S.view === "chat" && !document.hidd
 
 /* ---------- welcome ---------- */
 function showWelcome(error = "") {
+  const first = $("welcome").hidden;
   $("app").hidden = true;
   $("welcome").hidden = false;
+  if (first) move.welcome();
   $("welcomeError").textContent = error;
   const from = invite()?.username;
   if (from) $("welcomeText").textContent = `@${from} invited you. Pick a name and you'll be friends. No email, no phone number.`;
@@ -146,6 +149,7 @@ $("newName").oninput = () => { if (!pickedOwn) $("newUser").value = $("newName")
 $("swap").onclick = () => {
   const up = ($("signUp").hidden = !$("signUp").hidden);
   $("signIn").hidden = !up;
+  move.slide((up ? $("signIn") : $("signUp")).children, { x: up ? 40 : -40 }, { each: 0.05 });
   $("swap").textContent = up ? "Create a new account" : "I already have an account";
   $("welcomeError").textContent = "";
 };
@@ -156,13 +160,13 @@ $("signUp").onsubmit = async (e) => {
     store.set("key", key);
     await signIn();
     saveCode();
-  } catch (err) { $("welcomeError").textContent = err.message; }
+  } catch (err) { $("welcomeError").textContent = err.message; move.shake($("signUp")); }
 };
 $("signIn").onsubmit = async (e) => {
   e.preventDefault();
   const before = key;
   key = $("code").value.trim();
-  try { await signIn(); store.set("key", key); } catch (err) { key = before; $("welcomeError").textContent = err.message; }
+  try { await signIn(); store.set("key", key); } catch (err) { key = before; $("welcomeError").textContent = err.message; move.shake($("signIn")); }
 };
 
 /* ---------- invite links: /#add/username/code ---------- */
@@ -252,7 +256,8 @@ function markRead() {
 document.addEventListener("visibilitychange", () => S.me && markRead());
 
 /* ---------- drawing ---------- */
-let queued = false;
+let queued = false, was = {};
+const counts = new Map();   // unread badges we have already shown
 function draw() {
   if (queued || !S.me) return;
   queued = true;
@@ -264,14 +269,29 @@ function draw() {
     app.classList.toggle("open", S.view !== "chat" || !!S.chat);
     app.classList.toggle("calling", showCall);
     app.classList.toggle("noinfo", !S.info || S.view !== "chat" || !S.chat || showCall);
+    const calling = showCall && $("call").hidden;
     $("call").hidden = !showCall;
     if (S.view === "chat") grow();
     drawSide(); drawChats(); drawHome(); drawFriends(); drawGames(); if (S.view === "looks" && !$("looks").firstChild) looks(); drawHead(); drawMessages(); drawTyping(); drawInfo();
+    settle(calling);
     markRead();
     const n = [...S.chats.values()].reduce((a, c) => a + c.unread, 0);
     document.title = (n ? `(${n}) ` : "") + "Back Row";
   });
 }
+// Movement after a redraw: arriving somewhere, new badges, the page marker.
+function settle(calling) {
+  move.marker($("side"));
+  if (calling) calls.enter();
+  if (was.view !== S.view) { if (!calling) move.arrive(S.view, move.PAGES[S.view]); }
+  else if (S.view === "chat" && small.matches && was.chat !== S.chat && !calling) move.slide(S.chat ? $("chat") : $("list"), { x: S.chat ? 60 : -60 }, { time: 0.35 });
+  else { move.keepUp(S.view); if (S.view === "chat" && was.info !== S.info && S.info) move.slide($("info").children, { x: 50 }, { each: 0.06 }); }
+  was = { view: S.view, chat: S.chat, info: S.info };
+  let more = false;
+  for (const c of S.chats.values()) { if (c.unread > (counts.get(c.id) || 0)) { more = true; move.bump(document.querySelectorAll(`[data-k="chatcard${c.id}"] .badge, [data-k="chatrow${c.id}"] .badge`), 1.7); } counts.set(c.id, c.unread); }
+  if (more) move.bump(document.querySelector("[data-k=navchat] .badge"), 1.8);
+}
+const keyed = (box, sel) => () => [...box.querySelectorAll(sel)].map((el) => [el.dataset.k, el]);
 // Replace what's inside without losing keyboard focus.
 function fill(el, ...kids) {
   const at = el.contains(document.activeElement) && document.activeElement.dataset.k;
@@ -338,7 +358,7 @@ const chatRow = (c, cls) => h("button", { type: "button", class: cls + (c.unread
 function drawChats() {
   const q = $("find").value.trim().toLowerCase();
   const found = sortedChats().filter((c) => !q || (titleOf(c) + " " + (other(c)?.username || "")).toLowerCase().includes(q));
-  fill($("chats"), found.length ? found.map((c) => chatRow(c, "chatcard")) : h("p", { class: "none" }, q ? "No chats match that." : "Your chats will show up here."));
+  move.flip(keyed($("chats"), ".chatcard"), () => fill($("chats"), found.length ? found.map((c) => chatRow(c, "chatcard")) : h("p", { class: "none" }, q ? "No chats match that." : "Your chats will show up here.")), { flat: true, from: 0.9 });
 }
 $("find").oninput = drawChats;
 
@@ -387,12 +407,12 @@ function drawFriends() {
   const by = (s) => S.friends.filter((f) => f.state === s).sort((a, b) => S.online.has(b.id) - S.online.has(a.id) || person(a.id).name.localeCompare(person(b.id).name));
   const asking = by("asking"), asked = by("asked"), friends = by("friend");
   fill($("asking"), asking.map((f) => { const p = person(f.id); return h("section", { class: "tile c1" }, h("div", { class: "row" }, avatar(p), h("h2", {}, `${first(p)} wants to be friends`)), h("div", { class: "pair" },
-    btn("y" + f.id, "primary", null, "Accept", () => tryIt(() => ask("acceptFriend", { id: f.id }))), btn("n" + f.id, "ghost", null, "Not now", () => tryIt(() => ask("removeFriend", { id: f.id }))))); }));
-  fill($("friendList"),
+    btn("y" + f.id, "primary", null, "Accept", (e) => { move.confetti(e.currentTarget, 40); tryIt(() => ask("acceptFriend", { id: f.id })); }), btn("n" + f.id, "ghost", null, "Not now", () => tryIt(() => ask("removeFriend", { id: f.id }))))); }));
+  move.flip(() => [...$("friendList").querySelectorAll(".personcard")].map((el) => [el.firstChild.dataset.k, el]), () => fill($("friendList"),
     friends.length && h("div", { class: "people" }, friends.map((f) => { const p = person(f.id), on = S.online.has(p.id); return h("section", { class: "tile personcard" }, h("button", { type: "button", class: "portrait", "data-k": "f" + p.id, "aria-label": `Open chat with ${p.name}`, onclick: () => openDm(p.id) }, avatar(p)),
       h("div", {}, h("strong", {}, p.name), h("small", { class: on ? "good" : "" }, status(p) === "Offline" ? p.about || "@" + p.username : status(p))),
       h("div", { class: "trio" }, sqBtn("fm" + f.id, "chat", `Message ${p.name}`, () => openDm(f.id)), sqBtn("fp" + f.id, "phone", `Voice call ${p.name}`, () => callFriend(f.id, false)), sqBtn("fv" + f.id, "cam", `Video call ${p.name}`, () => callFriend(f.id, true)))); })),
-    asked.length && h("section", { class: "tile waiting" }, h("h2", {}, "Waiting for an answer"), asked.map((f) => h("div", { class: "row" }, avatar(person(f.id)), h("span", { class: "who" }, h("strong", {}, person(f.id).name), h("small", {}, "@" + person(f.id).username)), btn("u" + f.id, "ghost", null, "Cancel", () => tryIt(() => ask("removeFriend", { id: f.id })))))));
+    asked.length && h("section", { class: "tile waiting" }, h("h2", {}, "Waiting for an answer"), asked.map((f) => h("div", { class: "row" }, avatar(person(f.id)), h("span", { class: "who" }, h("strong", {}, person(f.id).name), h("small", {}, "@" + person(f.id).username)), btn("u" + f.id, "ghost", null, "Cancel", () => tryIt(() => ask("removeFriend", { id: f.id }))))))), { flat: true });
 }
 $("inviteBtn").append(icon("link"), h("span", {}, "Copy my link"));
 $("inviteBtn").onclick = copyInvite;
@@ -417,7 +437,7 @@ $("addForm").onsubmit = async (e) => {
     const r = await ask("addFriend", { username });
     $("addNote").textContent = r.state === "friend" ? "You're friends now." : "Request sent.";
     $("addName").value = "";
-  } catch (err) { $("addNote").textContent = err.message; }
+  } catch (err) { $("addNote").textContent = err.message; move.shake($("addForm")); }
 };
 
 function drawHead() {
@@ -474,6 +494,7 @@ function drawMessages() {
   const t = threads.get(S.chat), c = S.chats.get(S.chat);
   if (!c) return;
   if (shown !== S.chat) { nodes = new Map(); shown = S.chat; stick = true; }
+  const old = nodes, newest = Math.max(0, ...[...old.keys()].filter((k) => typeof k === "number"));
   const fresh = new Map(), out = [];
   const tall = box.scrollHeight, top = box.scrollTop, firstBefore = box.dataset.first;
   let prev = null;
@@ -492,14 +513,27 @@ function drawMessages() {
   }
   if (!out.length && t && !t.loading) out.push(h("p", { class: "none" }, c.kind === "dm" ? `This is the start of your chat with ${titleOf(c)}.` : `Welcome to ${c.name}.`));
   nodes = fresh;
-  fill(box, out);
-  box.dataset.first = t?.list[0]?.id || "";
-  if (stick) box.scrollTop = box.scrollHeight;
-  else box.scrollTop = firstBefore && firstBefore !== box.dataset.first ? top + box.scrollHeight - tall : top;
+  const same = old.size === fresh.size && [...fresh].every(([k, n]) => old.get(k) === n);
+  const paint = () => {
+    fill(box, out);
+    box.dataset.first = t?.list[0]?.id || "";
+    if (stick) box.scrollTop = box.scrollHeight;
+    else box.scrollTop = firstBefore && firstBefore !== box.dataset.first ? top + box.scrollHeight - tall : top;
+  };
+  if (same) return paint();
+  // Earlier messages glide up to make room, then the new one pops in.
+  move.flip(() => [...fresh].slice(-16).filter(([k, n]) => old.get(k) === n && n.el.isConnected).map(([k, n]) => [k, n.el]), paint, { flat: true, max: 420, time: 0.4 });
+  const added = [...fresh].filter(([k]) => typeof k === "number" && !old.has(k));
+  if (!old.size) move.thread(added.slice(-14).map(([, n]) => n.el));
+  else for (const [k, n] of added) if (k > newest) move.message(n.el, n.el.classList.contains("mine"));
 }
 function drawTyping() {
   const who = [...(typing.get(S.chat)?.keys() || [])].map((i) => first(person(i)));
-  $("typing").textContent = who.length ? (who.length === 1 ? `${who[0]} is typing` : who.length === 2 ? `${who.join(" and ")} are typing` : "Several people are typing") : "";
+  const says = who.length ? (who.length === 1 ? `${who[0]} is typing` : who.length === 2 ? `${who.join(" and ")} are typing` : "Several people are typing") : "";
+  if ($("typing").dataset.says === says) return;   // leave the dots bouncing
+  $("typing").dataset.says = says;
+  $("typing").replaceChildren(says, says && h("span", { class: "dots", "aria-hidden": "true" }, h("i"), h("i"), h("i")));
+  if (says) move.slide($("typing"), { y: 12 }, { time: 0.3 });
 }
 
 /* ---------- writing ---------- */
@@ -518,6 +552,7 @@ $("composer").onsubmit = async (e) => {
   const body = text.value.trim(), chat = S.chat, p = pic;
   if (sending || (!body && !p)) return;
   sending = true;
+  move.sent($("sendBtn"));
   try {
     const file = p && (await upload(p.blob));
     await ask("say", { chat, text: body, file });
@@ -560,6 +595,7 @@ async function addPicture(file) {
     pic = { blob, url: URL.createObjectURL(blob) };
     $("attached").hidden = false;
     $("attached").replaceChildren(h("img", { src: pic.url, alt: "Picture to send" }), sqBtn("rm", "x", "Remove picture", clearPicture));
+    move.pop($("attached"));
     text.focus();
   });
 }
@@ -600,6 +636,7 @@ function drawInfo() {
 
 /* ---------- pop-ups ---------- */
 const dlg = $("dialog");
+move.dialogs(dlg);
 function popup(title, ...kids) {
   dlg.className = "tile";
   dlg.replaceChildren(h("h2", {}, title), ...kids.flat(9).filter(Boolean), );
@@ -689,7 +726,7 @@ $("meCard").onclick = settings;
 /* ---------- themes ---------- */
 function looks() {
   const T = window.Theme, page = $("looks"), now = T.now(), light = T.isLight();
-  const set = (x) => { const at = page.scrollTop; T.change(x); looks(); page.scrollTop = at; };
+  const set = (x) => { const at = page.scrollTop; move.spread(() => { T.change(x); looks(); page.scrollTop = at; }); };
   const file = h("input", { type: "file", accept: "image/*", hidden: true, onchange: () => tryIt(async () => {
     if (!file.files[0]) return;
     const blob = await shrink(file.files[0], 1920);
@@ -711,19 +748,14 @@ function looks() {
       h("section", { class: "tile" }, h("h2", {}, "Behind the tiles"), h("div", { class: "behinds" }, behind("plain", "Plain colour", null, `background:${T.THEMES[now.theme][light ? "light" : "dark"][0]}`),
         Object.entries(T.SCENES).map(([id, name]) => behind(id, name, null, `background-image:url(/bg-${id}-s.webp)`)),
         behind("photo", T.hasPhoto() && now.behind !== "photo" ? "Your photo" : "Choose your own photo", icon("plus"), "", () => (T.hasPhoto() && now.behind !== "photo" ? set({ behind: "photo" }) : file.click()))), file),
+      h("section", { class: "tile" }, h("h2", {}, "Movement"), h("div", { class: "seg", role: "group", "aria-label": "Movement" }, [[false, "Full"], [true, "Less"]].map(([on, name]) => h("button", { type: "button", class: move.isStill() === on ? "sel" : "", "data-k": "mv" + on, "aria-pressed": String(move.isStill() === on), onclick: () => { move.setStill(on); looks(); } }, name)))),
       h("section", { class: "tile" }, h("h2", {}, "Tile colours"), h("p", {}, "Tap one to change it. Saved on this device only."), h("div", { class: "spots" }, T.colors().map((c, i) => h("input", { type: "color", value: c.toLowerCase(), "data-k": "s" + i, "aria-label": `${spots[i]} tile colour`, onchange: (e) => set({ colors: T.colors().map((x, j) => (j === i ? e.target.value : x)) }) }))),
         now.colors && btn("sreset", "ghost", null, "Use the theme's colours", () => set({ colors: null }))))));
 }
 $("looksBtn").append(icon("paint"));
 $("looksBtn").onclick = () => go("looks");
 
-let toastTimer;
-function toast(t, ms = 4000) {
-  $("toast").textContent = t;
-  $("toast").classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $("toast").classList.remove("show"), ms);
-}
+const toast = (t, ms = 4000) => move.note($("toast"), t, ms);
 const notifyOn = () => store.get("notify") === "1" && "Notification" in window && Notification.permission === "granted";
 function notify(title, body, chat) {
   if (!notifyOn() || !document.hidden) return;
@@ -743,6 +775,7 @@ function startRing(c, from) {
     h("div", { class: "pair" }, btn(null, "ghost", "phone", "Voice only", () => callChat(c.id, false)), btn(null, "danger", "hang", "Decline", stopRing)),
     btn(null, "primary big", "cam", "Answer", () => callChat(c.id, true)));
   $("ring").hidden = false;
+  move.ringIn($("ring"));
   notify(p.name, "is calling you", c.id);
   try {
     const a = new AudioContext();
@@ -763,7 +796,7 @@ function stopRing() {
   clearTimeout(ringTimer);
   ringSound?.();
   ringSound = null;
-  $("ring").hidden = true;
+  move.ringOut($("ring"));
 }
 
 calls.setHub({

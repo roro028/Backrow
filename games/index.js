@@ -4,6 +4,8 @@
 const fs = require("fs");
 const path = require("path");
 const C = require("./content");
+const Dive = require("./dive");
+const Estate = require("../public/estate");
 
 const VALID = new Set([...fs.readFileSync(path.join(__dirname, "words5.txt"), "utf8").split("\n"), ...C.answers]);
 const rnd = (n) => Math.floor(Math.random() * n);
@@ -311,7 +313,78 @@ const four = {
   view: (s) => ({ seats: s.seats, grid: s.grid, turn: s.turn, line: s.line, full: s.full, wins: s.wins, last: s.last ?? null }),
 };
 
-const GAMES = { trivia, rather, word, links, domino, cross, sketch, four };
+// Everyone answers at once. Answers stay here until the question closes.
+const READ = 3000, THINK = 25000, LENGTHS = [10, 15, 20, 25];
+const dive = {
+  min: 1,
+  start(s, { n } = {}) { s.pts = {}; s.wins = {}; s.rounds = 0; s.used = new Set(); s.screen = "pick"; s.said = {}; if (LENGTHS.includes(n)) this.round(s, n); },
+  end(s) { clearTimeout(s.timer); },
+  round(s, n) {
+    let pool = Dive.QUESTIONS.map((_, i) => i).filter((i) => !s.used.has(i));
+    if (pool.length < n) { s.used.clear(); pool = Dive.QUESTIONS.map((_, i) => i); }
+    s.list = mix(pool).slice(0, n); s.list.forEach((i) => s.used.add(i)); s.n = n; s.at = -1; s.pts = {}; s.top = null; s.won = [];
+    this.next(s);
+  },
+  next(s) {
+    clearTimeout(s.timer); s.said = {}; s.tips = null;
+    if (++s.at >= s.n) { s.screen = "over"; s.rounds++; const best = Math.max(0, ...Object.values(s.pts)); s.won = best ? Object.keys(s.pts).filter((p) => s.pts[p] === best) : []; for (const p of s.won) s.wins[p] = (s.wins[p] || 0) + 1; return; }
+    s.screen = "ask"; s.opens = Date.now() + READ; s.closes = s.opens + THINK;
+    s.timer = setTimeout(() => { this.reveal(s); s.push(); }, READ + THINK + 400);
+  },
+  reveal(s) {
+    if (s.screen !== "ask") return;
+    clearTimeout(s.timer); s.screen = "shown"; const q = Dive.QUESTIONS[s.list[s.at]], taken = new Set(Object.values(s.said).map((a) => a.name));
+    for (const [p, a] of Object.entries(s.said)) { s.pts[p] = (s.pts[p] || 0) + Dive.TIERS[a.t].pts; if (!s.top || a.t > s.top.t) s.top = { ...a, who: p, q: q.q }; }
+    s.tips = q.best.map((l) => mix(l.filter((x) => !taken.has(x))).slice(0, 2).join(", "));
+  },
+  act(s, me, a) {
+    if (a.do === "begin") { need(["pick", "over"].includes(s.screen), "Finish this round first."); need(LENGTHS.includes(a.n), "Pick 10, 15, 20 or 25."); return this.round(s, a.n); }
+    if (a.do === "again") { if (s.screen === "over") s.screen = "pick"; return; }
+    if (a.do === "next") { if (s.screen === "shown" && a.at === s.at) this.next(s); return; }
+    if (a.do !== "answer") return;
+    need(s.screen === "ask" && a.at === s.at && Date.now() >= s.opens, "Too late for that one."); need(!s.said[me], "You've already answered.");
+    const w = String(a.w || "").slice(0, 60).trim(), hit = Dive.check(s.list[s.at], w); need(hit, `"${w}" isn't on the list. Try another.`); s.said[me] = hit;
+  },
+  settle(s) { if (s.screen === "ask" && allIn(s, s.said)) this.reveal(s); },
+  view(s, me) {
+    const q = s.screen === "ask" || s.screen === "shown" ? Dive.QUESTIONS[s.list[s.at]].q : null;
+    return { screen: s.screen, tiers: Dive.TIERS, lengths: LENGTHS, at: s.at, n: s.n || 10, q, opens: s.opens - Date.now(), closes: s.closes - Date.now(), answered: Object.keys(s.said), mine: s.said[me] || null, pts: s.pts, wins: s.wins, rounds: s.rounds, top: s.top, won: s.won,
+      players: [...new Set([...s.players, ...Object.keys(s.pts)])], ...(s.screen === "shown" && { said: s.said, tips: s.tips }) };
+  },
+};
+
+// The rules live in public/estate.js, because the page needs the board too.
+const LIMITS = [0, 60, 90], GRACE = 20000;
+const estate = {
+  min: 2,
+  start(s) { s.e = null; s.gone = {}; },
+  end(s) { clearTimeout(s.timer); },
+  act(s, me, a) {
+    if (a.do === "begin") { need(!s.e || s.e.won, "A game is already going."); need(LIMITS.includes(a.limit), "Pick how long to play."); need(s.players.length >= 2, "This game needs at least two people in the call."); s.e = Estate.start(mix(s.players)); s.until = a.limit ? Date.now() + a.limit * 60000 : 0; s.limit = a.limit; return; }
+    if (a.do === "again") { if (s.e?.won) s.e = null; return; }
+    need(s.e, "Pick how long to play first."); need(Estate.P(s.e, me), "You're watching this one. You can join the next game.");
+    const side = (x) => ({ cash: int(x?.cash, 0, 1e6) ?? -1, free: int(x?.free, 0, 2) ?? -1, props: Array.isArray(x?.props) ? x.props.slice(0, 28).map((i) => int(i, 0, 39) ?? -1) : [] });
+    this.go(s, me, { do: String(a.do), i: int(a.i, 0, 39) ?? -1, n: a.n, to: String(a.to), give: side(a.give), get: side(a.get) });
+  },
+  go(s, me, a) { try { Estate.act(s.e, me, a); } catch (e) { if (e instanceof Estate.Nope) throw new Nope(e.message); throw e; } },
+  // If someone has left the call, the computer makes their simplest move so
+  // the others aren't stuck. They take over again as soon as they're back.
+  auto(s, id) { const e = s.e; if (e.offer) return { do: "decline" }; const m = Estate.bot(e, id); return ["offer", "build", "redeem"].includes(m.do) ? { do: e.phase === "end" ? "end" : "roll" } : m; },
+  settle(s) {
+    clearTimeout(s.timer); const e = s.e; if (!e) return;
+    for (const p of e.players) if (s.players.includes(p.id)) delete s.gone[p.id]; else s.gone[p.id] ||= Date.now();
+    if (s.until && Date.now() > s.until) Estate.timeUp(e);
+    const w = Estate.waiting(e); if (!w || s.players.includes(w) || !s.players.length) return;
+    s.timer = setTimeout(() => { try { this.go(s, w, this.auto(s, w)); } catch (x) { if (!(x instanceof Nope)) throw x; } this.settle(s); s.push(); }, Math.max(1200, s.gone[w] + GRACE - Date.now()));
+  },
+  view(s) {
+    if (!s.e) return { setup: true, limits: LIMITS, players: s.players };
+    const { decks, ...e } = s.e;
+    return { e, waiting: Estate.waiting(s.e), away: e.players.map((p) => p.id).filter((p) => !s.players.includes(p)), limit: s.limit, left: s.until ? Math.max(0, s.until - Date.now()) : null };
+  },
+};
+
+const GAMES = { dive, estate, trivia, rather, word, links, domino, cross, sketch, four };
 
 // One game at a time per call. "tell(person, message)" reaches one player.
 class Table {
